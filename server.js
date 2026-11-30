@@ -640,6 +640,16 @@ app.get('/api/account', wrap(async (req, res) => {
   res.json({ id: acc.id, name: acc.name, plan: acc.plan || DEFAULT_PLAN })
 }))
 
+// Rename the account (organisation/company name). Shown in the app header and on
+// the public reservation page.
+app.put('/api/account', requireAdmin, wrap(async (req, res) => {
+  const name = String(req.body.name || '').trim()
+  if (!name) return res.status(400).json({ error: 'Naam is verplicht' })
+  await db('accounts').where({ id: req.accountId }).update({ name: name.slice(0, 80) })
+  const acc = await db('accounts').where({ id: req.accountId }).first()
+  res.json({ id: acc.id, name: acc.name, plan: acc.plan || DEFAULT_PLAN })
+}))
+
 // Change the plan (no payment yet — just records the choice).
 app.put('/api/account/plan', requireAdmin, wrap(async (req, res) => {
   const plan = String(req.body.plan || '')

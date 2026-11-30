@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef } from 'react'
-import { Globe, QrCode, ExternalLink, Moon, Save, KeyRound, HardDrive, Upload, Download, ImageIcon, Trash2, CreditCard, Lock, Sparkles } from 'lucide-react'
+import { Globe, QrCode, ExternalLink, Moon, Save, KeyRound, HardDrive, Upload, Download, ImageIcon, Trash2, CreditCard, Lock, Sparkles, Building2 } from 'lucide-react'
 import { useLang } from '../LangContext'
 import { planHasCapability } from '../plans'
-import { updateSettings, changePin, fetchBackup, restoreBackup } from '../api'
+import { updateSettings, changePin, fetchBackup, restoreBackup, updateAccountName } from '../api'
 import { useToast } from './Toast'
 import { useConfirm } from './ConfirmModal'
 import SettingsCard from './SettingsCard'
@@ -51,6 +51,8 @@ export default function Instellingen({ settings, onSave, initialTab, lang, setLa
 
   const canSumup = planHasCapability(account?.plan, 'sumup')
 
+  const [orgName, setOrgName] = useState(account?.name ?? '')
+  const [orgSaving, setOrgSaving] = useState(false)
   const [paymentUrl,  setPaymentUrl]  = useState(settings.paymentUrl  ?? '')
   const [paymentName, setPaymentName] = useState(settings.paymentName ?? '')
   const [saving, setSaving] = useState(false)
@@ -81,6 +83,23 @@ export default function Instellingen({ settings, onSave, initialTab, lang, setLa
     setPaymentUrl(settings.paymentUrl  ?? '')
     setPaymentName(settings.paymentName ?? '')
   }, [settings.paymentUrl, settings.paymentName])
+
+  useEffect(() => { setOrgName(account?.name ?? '') }, [account?.name])
+
+  async function saveOrgName(e) {
+    e?.preventDefault?.()
+    const name = orgName.trim()
+    if (!name) { showToast(t('settings_org_required'), 'error'); return }
+    setOrgSaving(true)
+    try {
+      const updated = await updateAccountName(name)
+      onAccountChange?.(updated)
+      showToast(t('toast_saved'))
+    } catch {
+      showToast(t('toast_no_access'), 'error')
+    }
+    setOrgSaving(false)
+  }
 
   useEffect(() => {
     setSumupMerchant(settings.sumupMerchantCode ?? '')
@@ -239,6 +258,24 @@ export default function Instellingen({ settings, onSave, initialTab, lang, setLa
       {/* ── Account & abonnement ───────────────────────────────────────── */}
       {isAdmin && activeTab === 'account' && (
         <>
+          <SettingsCard Icon={Building2} label={t('settings_org_section')} color="#2E6B4E">
+            <p style={{ fontSize: '0.78rem', color: 'var(--muted)', marginBottom: '0.85rem', lineHeight: 1.5 }}>
+              {t('settings_org_hint')}
+            </p>
+            <form onSubmit={saveOrgName} style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <input
+                className="form-input"
+                style={{ flex: '1 1 220px' }}
+                value={orgName}
+                onChange={e => setOrgName(e.target.value)}
+                placeholder={t('settings_org_placeholder')}
+                maxLength={80}
+              />
+              <button className="btn btn-primary" type="submit" disabled={orgSaving || !orgName.trim()} style={{ gap: 6 }}>
+                <Save size={14} /> {orgSaving ? t('loading') : t('save')}
+              </button>
+            </form>
+          </SettingsCard>
           <PlanSelector account={account} onChange={onAccountChange} />
           <TeamManager />
         </>

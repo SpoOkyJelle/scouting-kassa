@@ -94,6 +94,7 @@ export const removeMember      = (userId)      => req(`/team/member/${userId}`, 
 export const changeMemberRole  = (userId, role) => req(`/team/member/${userId}`, { method: 'PUT', body: JSON.stringify({ role }) })
 
 export const fetchAccount  = ()      => req('/account')               // { id, name, plan }
+export const updateAccountName = (name) => req('/account', { method: 'PUT', body: JSON.stringify({ name }) })
 export const updatePlan    = (plan)  => req('/account/plan', { method: 'PUT', body: JSON.stringify({ plan }) })
 
 export const fetchAccounts = () => req('/auth/accounts')
