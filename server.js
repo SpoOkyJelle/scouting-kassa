@@ -103,6 +103,10 @@ const SETTING_DEFAULTS = {
   // Public reservation page: which optional customer fields are shown (name is
   // always shown and required). Admin-configurable, so it is a SAFE setting key.
   reservationFields: { pickup: true, phone: true, note: true },
+  // Public reservation page: free text the account can show — a welcome line at
+  // the top, an info block (e.g. opening hours / pickup location), and a message
+  // on the confirmation screen. Empty strings are simply hidden.
+  reservationTexts: { intro: '', info: '', confirmation: '' },
 }
 
 // Raw stored settings (no defaults merged) — use when persisting a delta.
@@ -119,7 +123,7 @@ async function getSettings(accountId) {
 const SAFE_SETTING_KEYS = [
   'paymentUrl', 'paymentName', 'categories', 'promotions',
   'logoDataUrl', 'faviconDataUrl', 'sumupEnabled', 'sumupMerchantCode', 'sumupReaderId',
-  'onboarded', 'reservationFields',
+  'onboarded', 'reservationFields', 'reservationTexts',
 ]
 
 // Strip secrets before sending settings to the client (any session can read them).
@@ -357,6 +361,7 @@ app.get('/reserve-data', wrap(async (req, res) => {
     account: { name: acc?.name || 'Reserveren', logoDataUrl: s.logoDataUrl || null },
     categories: s.categories || [],
     fields: s.reservationFields || SETTING_DEFAULTS.reservationFields,
+    texts: s.reservationTexts || SETTING_DEFAULTS.reservationTexts,
     // Promotions ("acties") so the public page can preview discounts live. The
     // server re-computes the authoritative snapshot on create (recomputePromo).
     promotions: s.promotions || [],
@@ -569,6 +574,7 @@ app.get('/api/reservation-link', requireCapability('reservations'), wrap(async (
   res.json({
     token: await ensureReservationToken(req.accountId),
     fields: s.reservationFields || SETTING_DEFAULTS.reservationFields,
+    texts: s.reservationTexts || SETTING_DEFAULTS.reservationTexts,
   })
 }))
 

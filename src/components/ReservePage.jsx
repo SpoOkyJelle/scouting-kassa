@@ -118,6 +118,11 @@ export default function ReservePage() {
           <p style={{ color: 'var(--muted)', fontSize: '0.9rem', lineHeight: 1.5 }}>
             Je reservering is ontvangen. Je betaalt bij het ophalen.
           </p>
+          {data.texts?.confirmation && (
+            <p style={{ color: 'var(--s700)', fontSize: '0.9rem', lineHeight: 1.5, marginTop: '0.75rem', whiteSpace: 'pre-wrap' }}>
+              {data.texts.confirmation}
+            </p>
+          )}
           <button className="btn btn-outline" style={{ marginTop: '1.25rem' }}
             onClick={() => { setDone(false); setCart({}); setForm({ name: '', phone: '', pickup: '', note: '' }) }}>
             Nog een reservering plaatsen
@@ -148,6 +153,20 @@ export default function ReservePage() {
           <div style={{ fontSize: '0.82rem', color: 'var(--muted)' }}>Reserveer je bestelling</div>
         </div>
       </div>
+
+      {/* Admin-configurable intro + info text */}
+      {data.texts?.intro && (
+        <p style={{ fontSize: '0.92rem', color: 'var(--s800)', lineHeight: 1.5, margin: '0 0 1rem', whiteSpace: 'pre-wrap' }}>
+          {data.texts.intro}
+        </p>
+      )}
+      {data.texts?.info && (
+        <div style={{ ...card, marginBottom: '1rem', background: '#F5F3FF', borderColor: '#DDD6FE' }}>
+          <p style={{ fontSize: '0.86rem', color: '#4C1D95', lineHeight: 1.5, margin: 0, whiteSpace: 'pre-wrap' }}>
+            {data.texts.info}
+          </p>
+        </div>
+      )}
 
       {/* Menu */}
       {data.products.length === 0 ? (

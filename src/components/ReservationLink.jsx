@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { CalendarClock, Copy, Check, ExternalLink, QrCode, Lock } from 'lucide-react'
+import { CalendarClock, Copy, Check, ExternalLink, QrCode, Lock, Type } from 'lucide-react'
 import { useLang } from '../LangContext'
 import { fetchReservationLink, updateSettings } from '../api'
 import { useToast } from './Toast'
@@ -12,14 +12,28 @@ export default function ReservationLink() {
   const showToast = useToast()
   const [token, setToken]   = useState(null)
   const [fields, setFields] = useState({ pickup: true, phone: true, note: true })
+  const [texts, setTexts]   = useState({ intro: '', info: '', confirmation: '' })
   const [loading, setLoading] = useState(true)
   const [copied, setCopied]   = useState(false)
+  const [savingTexts, setSavingTexts] = useState(false)
 
   useEffect(() => {
     fetchReservationLink()
-      .then((d) => { setToken(d.token); if (d.fields) setFields(d.fields); setLoading(false) })
+      .then((d) => {
+        setToken(d.token)
+        if (d.fields) setFields(d.fields)
+        if (d.texts)  setTexts({ intro: '', info: '', confirmation: '', ...d.texts })
+        setLoading(false)
+      })
       .catch(() => setLoading(false))
   }, [])
+
+  async function saveTexts() {
+    setSavingTexts(true)
+    try { await updateSettings({ reservationTexts: texts }); showToast(t('saved')) }
+    catch { showToast(t('error_generic'), 'error') }
+    finally { setSavingTexts(false) }
+  }
 
   const url = token ? `${window.location.origin}/reserve?token=${token}` : ''
   const qrSrc = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&margin=12&data=${encodeURIComponent(url)}`
@@ -122,6 +136,36 @@ export default function ReservationLink() {
             </button>
           </div>
         ))}
+      </div>
+
+      {/* Free text shown on the public page */}
+      <div style={card}>
+        <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <Type size={13} /> {t('res_texts_title')}
+        </label>
+        <p style={{ fontSize: '0.78rem', color: 'var(--muted)', margin: '0 0 0.85rem' }}>{t('res_texts_hint')}</p>
+
+        {[
+          { key: 'intro',        label: t('res_text_intro'),        rows: 2, ph: t('res_text_intro_ph') },
+          { key: 'info',         label: t('res_text_info'),         rows: 3, ph: t('res_text_info_ph') },
+          { key: 'confirmation', label: t('res_text_confirmation'), rows: 2, ph: t('res_text_confirmation_ph') },
+        ].map(({ key, label, rows, ph }) => (
+          <div key={key} style={{ marginBottom: '0.75rem' }}>
+            <label className="form-label">{label}</label>
+            <textarea
+              className="form-input"
+              rows={rows}
+              value={texts[key]}
+              placeholder={ph}
+              style={{ resize: 'vertical' }}
+              onChange={(e) => setTexts((prev) => ({ ...prev, [key]: e.target.value }))}
+            />
+          </div>
+        ))}
+
+        <button className="btn btn-primary btn-full" disabled={savingTexts} onClick={saveTexts}>
+          {savingTexts ? t('loading') : t('res_texts_save')}
+        </button>
       </div>
     </div>
   )
