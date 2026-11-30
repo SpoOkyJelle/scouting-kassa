@@ -240,14 +240,22 @@ body {
   z-index: 150;
   padding: 0 0.5rem;
   gap: 2px;
+  /* When the tabs don't fit (many tabs on tablet/medium widths), scroll
+     horizontally instead of overflowing/clipping the bar. */
+  overflow-x: auto;
+  scrollbar-width: none;        /* Firefox */
+  -ms-overflow-style: none;     /* old Edge/IE */
 }
+.tab-nav::-webkit-scrollbar { display: none; }  /* WebKit */
 
 .tab-btn {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 7px;
-  flex: 1;
+  /* Grow to fill the bar when there's room, but never shrink below the label
+     width — so labels stay readable and the bar scrolls instead of clipping. */
+  flex: 1 0 auto;
   height: var(--nav-h);
   padding: 0 10px;
   border: none;
@@ -264,6 +272,11 @@ body {
 }
 .tab-btn:hover { color: var(--s700); background: var(--s50); }
 .tab-btn.active { color: var(--primary); border-bottom-color: var(--primary); }
+
+/* Tablet / medium widths: tighten tabs so more labels fit before scrolling. */
+@media (max-width: 860px) {
+  .tab-btn { font-size: 0.74rem; padding: 0 7px; gap: 5px; }
+}
 
 /* ── Settings sub-tabs ──────────────────────────────────────────────────────── */
 .settings-tabs {
