@@ -357,6 +357,9 @@ app.get('/reserve-data', wrap(async (req, res) => {
     account: { name: acc?.name || 'Reserveren', logoDataUrl: s.logoDataUrl || null },
     categories: s.categories || [],
     fields: s.reservationFields || SETTING_DEFAULTS.reservationFields,
+    // Promotions ("acties") so the public page can preview discounts live. The
+    // server re-computes the authoritative snapshot on create (recomputePromo).
+    promotions: s.promotions || [],
     products: products
       .filter((p) => p.available !== false)
       .map((p) => ({ id: p.id, name: p.name, price: p.price, category: p.category || 'overig' })),

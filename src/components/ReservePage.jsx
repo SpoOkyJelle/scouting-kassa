@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
-import { ShoppingCart, Plus, Minus, Check, CalendarClock, Loader2 } from 'lucide-react'
+import { ShoppingCart, Plus, Minus, Check, CalendarClock, Loader2, Tag } from 'lucide-react'
+import { computePromotions } from '../promotions'
 
 // Public, login-free reservation page. The account is identified by the opaque
 // ?token=… in the URL (see server /reserve-data and /reserve). People pick menu
@@ -40,8 +41,15 @@ export default function ReservePage() {
   }
 
   const cartItems = Object.values(cart)
-  const total = cartItems.reduce((s, { product, qty }) => s + product.price * qty, 0)
+  const subtotal = cartItems.reduce((s, { product, qty }) => s + product.price * qty, 0)
   const fields = data?.fields || {}
+
+  // Live promotions ("acties") preview — mirrors the till. The server stores the
+  // authoritative snapshot when the reservation is created.
+  const productCatMap = Object.fromEntries((data?.products || []).map((p) => [p.id, p.category || 'overig']))
+  const promoItems = cartItems.map(({ product, qty }) => ({ product_id: product.id, product_price: product.price, quantity: qty }))
+  const { discount: promoDiscount, lines: promoLines } = computePromotions(promoItems, data?.promotions || [], productCatMap)
+  const total = Math.max(0, subtotal - promoDiscount)
 
   async function submit() {
     if (!form.name.trim() || cartItems.length === 0 || submitting) return
@@ -185,6 +193,20 @@ export default function ReservePage() {
                 <span style={{ minWidth: 64, textAlign: 'right', fontWeight: 700 }}>{fmt(product.price * qty)}</span>
               </div>
             ))}
+            {promoLines.length > 0 && (
+              <div style={{ borderTop: '1px solid var(--border)', marginTop: 8, paddingTop: 8, fontSize: '0.84rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--muted)' }}>
+                  <span>Subtotaal</span>
+                  <span>{fmt(subtotal)}</span>
+                </div>
+                {promoLines.map((line, i) => (
+                  <div key={i} style={{ display: 'flex', justifyContent: 'space-between', color: '#2E6B4E', fontWeight: 600, marginTop: 2 }}>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}><Tag size={12} /> {line.name || 'Actie'}</span>
+                    <span>−{fmt(line.amount)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
             <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1.5px solid var(--border)', marginTop: 8, paddingTop: 8, fontWeight: 800 }}>
               <span>Totaal <span style={{ fontWeight: 500, fontSize: '0.78rem', color: 'var(--muted)' }}>(betaal bij ophalen)</span></span>
               <span style={{ color: '#6D28D9' }}>{fmt(total)}</span>
