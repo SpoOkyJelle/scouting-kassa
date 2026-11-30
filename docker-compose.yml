@@ -28,8 +28,6 @@ services:
     environment:
       NODE_ENV: production
       DATABASE_URL: postgres://kassa:${POSTGRES_PASSWORD:-kassa}@db:5432/kassa
-      PIN: ${PIN}
-      CASHIER_PIN: ${CASHIER_PIN:-}
       # Optional Cloudflare Turnstile anti-bot check on the public reservation page.
       # Leave empty to disable (the honeypot still runs). See .env.example.
       TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}

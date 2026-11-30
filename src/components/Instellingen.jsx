@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef } from 'react'
-import { Globe, QrCode, ExternalLink, Moon, Save, KeyRound, HardDrive, Upload, Download, ImageIcon, Trash2, CreditCard, Lock, Sparkles, Building2 } from 'lucide-react'
+import { Globe, QrCode, ExternalLink, Moon, Save, HardDrive, Upload, Download, ImageIcon, Trash2, CreditCard, Lock, Sparkles, Building2 } from 'lucide-react'
 import { useLang } from '../LangContext'
 import { planHasCapability } from '../plans'
-import { updateSettings, changePin, fetchBackup, restoreBackup, updateAccountName } from '../api'
+import { updateSettings, fetchBackup, restoreBackup, updateAccountName } from '../api'
 import { useToast } from './Toast'
 import { useConfirm } from './ConfirmModal'
 import SettingsCard from './SettingsCard'
@@ -64,13 +64,6 @@ export default function Instellingen({ settings, onSave, initialTab, lang, setLa
   const [sumupReader,   setSumupReader]   = useState(settings.sumupReaderId ?? '')
   const [sumupApiKey,   setSumupApiKey]   = useState('')
   const [sumupCfgSaving, setSumupCfgSaving] = useState(false)
-
-  // PIN state
-  const [pinTarget,  setPinTarget]  = useState('admin')
-  const [currentPin, setCurrentPin] = useState('')
-  const [newPin,     setNewPin]     = useState('')
-  const [confirmPin, setConfirmPin] = useState('')
-  const [pinSaving,  setPinSaving]  = useState(false)
 
   function applyFontSize(key) {
     const map = { small: '90%', normal: '100%', large: '115%' }
@@ -146,21 +139,6 @@ export default function Instellingen({ settings, onSave, initialTab, lang, setLa
       showToast(t('toast_no_access'), 'error')
     }
     setSumupCfgSaving(false)
-  }
-
-  async function handleChangePin(e) {
-    e.preventDefault()
-    if (newPin.length < 4) return showToast(t('settings_pin_min'), 'error')
-    if (newPin !== confirmPin) return showToast(t('settings_pin_mismatch'), 'error')
-    setPinSaving(true)
-    try {
-      await changePin({ currentPin, newPin, target: pinTarget })
-      showToast(t('settings_pin_success'))
-      setCurrentPin(''); setNewPin(''); setConfirmPin('')
-    } catch (err) {
-      showToast(err.message.includes('403') ? t('settings_pin_wrong') : err.message, 'error')
-    }
-    setPinSaving(false)
   }
 
   async function handleBackupDownload() {
@@ -483,67 +461,6 @@ export default function Instellingen({ settings, onSave, initialTab, lang, setLa
       {/* ── Beveiliging & data ──────────────────────────────────────────── */}
       {isAdmin && activeTab === 'security' && (
         <>
-          {/* PIN wijzigen */}
-          <SettingsCard Icon={KeyRound} label={t('settings_pin_section')} color="#DC2626">
-            <div style={{
-              background: 'var(--s50)', border: '1px solid var(--border)',
-              borderRadius: 8, padding: '8px 10px', marginBottom: '0.85rem',
-              fontSize: '0.75rem', color: 'var(--muted)', lineHeight: 1.6,
-            }}>
-              {t('cashier_pin_hint')}
-            </div>
-            {/* Kies PIN type */}
-            <div style={{ display: 'flex', gap: 6, marginBottom: '0.85rem' }}>
-              {[
-                { key: 'admin',   label: t('settings_pin_admin') },
-                { key: 'cashier', label: t('settings_pin_cashier') },
-              ].map(({ key, label }) => (
-                <button
-                  key={key}
-                  className={`btn btn-sm ${pinTarget === key ? 'btn-primary' : 'btn-outline'}`}
-                  onClick={() => setPinTarget(key)}
-                  style={{ flex: 1 }}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            <form onSubmit={handleChangePin} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <input
-                className="form-input"
-                type="password"
-                inputMode="numeric"
-                placeholder={t('settings_pin_current')}
-                value={currentPin}
-                onChange={e => setCurrentPin(e.target.value)}
-                required
-              />
-              <input
-                className="form-input"
-                type="password"
-                inputMode="numeric"
-                placeholder={t('settings_pin_new')}
-                value={newPin}
-                onChange={e => setNewPin(e.target.value)}
-                minLength={4}
-                required
-              />
-              <input
-                className="form-input"
-                type="password"
-                inputMode="numeric"
-                placeholder={t('settings_pin_confirm')}
-                value={confirmPin}
-                onChange={e => setConfirmPin(e.target.value)}
-                required
-              />
-              <button type="submit" className="btn btn-primary" disabled={pinSaving} style={{ gap: 6 }}>
-                <KeyRound size={14} />
-                {pinSaving ? t('loading') : t('save')}
-              </button>
-            </form>
-          </SettingsCard>
-
           {/* Backup & Herstel */}
           <SettingsCard Icon={HardDrive} label={t('settings_backup_section')} color="#8A6D9B">
             <p style={{ fontSize: '0.78rem', color: 'var(--muted)', marginBottom: '0.85rem', lineHeight: 1.5 }}>

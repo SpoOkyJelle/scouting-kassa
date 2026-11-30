@@ -1,7 +1,7 @@
-import { useState, useRef, useEffect } from 'react'
-import { Lock, ArrowRight, Mail, KeyRound, Building2, User } from 'lucide-react'
+import { useState } from 'react'
+import { ArrowRight, Mail, KeyRound, Building2, User } from 'lucide-react'
 import { useLang } from '../LangContext'
-import { login, loginPassword, register } from '../api'
+import { loginPassword, register } from '../api'
 
 const Spinner = () => (
   <span style={{
@@ -15,7 +15,6 @@ export default function LoginScreen({ onLogin, lang, setLang }) {
   // Deep-links from the landing page: /?register=1 opens the sign-up form,
   // /?login=1 opens the account login.
   const startRegister = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('register')
-  const [mode, setMode]     = useState('account')   // 'account' | 'pin'
   const [auth, setAuth]     = useState(startRegister ? 'register' : 'login')  // 'login' | 'register'
   const [loading, setLoading] = useState(false)
   const [error, setError]   = useState('')
@@ -25,13 +24,6 @@ export default function LoginScreen({ onLogin, lang, setLang }) {
   const [password, setPassword] = useState('')
   const [org, setOrg]           = useState('')
   const [name, setName]         = useState('')
-
-  // pin
-  const [pin, setPin]   = useState('')
-  const [shake, setShake] = useState(false)
-  const pinRef = useRef(null)
-
-  useEffect(() => { if (mode === 'pin') pinRef.current?.focus() }, [mode])
 
   function finish({ token, role }) {
     localStorage.setItem('kassa_token', token)
@@ -51,20 +43,6 @@ export default function LoginScreen({ onLogin, lang, setLang }) {
       }
     } catch (err) {
       setError(err.message || (auth === 'register' ? t('login_register_error') : t('login_account_error')))
-    }
-    setLoading(false)
-  }
-
-  async function handlePin(e) {
-    e.preventDefault()
-    if (!pin || loading) return
-    setLoading(true); setError('')
-    try {
-      finish(await login(pin))
-    } catch {
-      setError(t('login_error')); setShake(true); setPin('')
-      setTimeout(() => setShake(false), 500)
-      pinRef.current?.focus()
     }
     setLoading(false)
   }
@@ -105,24 +83,8 @@ export default function LoginScreen({ onLogin, lang, setLang }) {
           </p>
         </div>
 
-        {/* Mode switch */}
-        <div style={{ display: 'flex', gap: 6, marginBottom: '1.25rem' }}>
-          {[{ k: 'account', label: t('login_mode_account') }, { k: 'pin', label: t('login_mode_pin') }].map(({ k, label }) => (
-            <button
-              key={k}
-              type="button"
-              className={`btn btn-sm ${mode === k ? 'btn-primary' : 'btn-outline'}`}
-              style={{ flex: 1 }}
-              onClick={() => { setMode(k); setError('') }}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-
-        {/* ── Account mode ── */}
-        {mode === 'account' && (
-          <form onSubmit={handleAccount}>
+        {/* ── Account login / register ── */}
+        <form onSubmit={handleAccount}>
             {auth === 'register' && (
               <>
                 <div style={inputWrap}>
@@ -163,35 +125,7 @@ export default function LoginScreen({ onLogin, lang, setLang }) {
             >
               {auth === 'login' ? t('login_to_register') : t('login_to_login')}
             </button>
-          </form>
-        )}
-
-        {/* ── PIN mode ── */}
-        {mode === 'pin' && (
-          <form onSubmit={handlePin}>
-            <p style={{ fontSize: '0.78rem', color: 'var(--muted)', textAlign: 'center', marginBottom: '0.85rem' }}>
-              {t('login_pin_hint')}
-            </p>
-            <div style={{ position: 'relative', marginBottom: '1rem' }}>
-              <Lock size={16} style={{ ...iconStyle, color: error ? 'var(--danger)' : 'var(--s400)' }} />
-              <input
-                ref={pinRef}
-                type="password"
-                inputMode="numeric"
-                className={`form-input${shake ? ' login-shake' : ''}`}
-                style={{ paddingLeft: 38, paddingTop: 12, paddingBottom: 12, fontSize: '1.35rem', fontFamily: 'var(--display)', letterSpacing: '0.3em', textAlign: 'center', borderColor: error ? 'var(--danger)' : undefined }}
-                placeholder={t('login_placeholder')}
-                value={pin}
-                onChange={e => { setError(''); setPin(e.target.value.replace(/\D/g, '').slice(0, 16)) }}
-                autoComplete="current-password"
-              />
-            </div>
-            {error && <p style={{ fontSize: '0.8rem', color: 'var(--danger)', textAlign: 'center', marginBottom: '0.85rem', fontWeight: 600 }}>{error}</p>}
-            <button type="submit" className="btn btn-primary btn-full btn-lg" disabled={!pin || loading} style={{ gap: 8 }}>
-              {loading ? <Spinner /> : <><ArrowRight size={16} /> {t('login_submit')}</>}
-            </button>
-          </form>
-        )}
+        </form>
       </div>
 
       <a href="/" style={{

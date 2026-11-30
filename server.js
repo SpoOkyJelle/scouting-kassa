@@ -41,10 +41,6 @@ const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 30 })
 // Public reservation submissions: looser than auth, but still curbs spam/abuse.
 const reserveLimiter = rateLimit({ windowMs: 10 * 60 * 1000, max: 20 })
 
-// PIN fallback from env (used for account 1 until PINs are set per account).
-const ADMIN_PIN   = process.env.PIN || null
-const CASHIER_PIN = process.env.CASHIER_PIN || null
-
 // Optional Cloudflare Turnstile anti-bot check for the public reservation page.
 // When no secret is configured the check is skipped (the honeypot still runs).
 const TURNSTILE_SITE_KEY = process.env.TURNSTILE_SITE_KEY || ''
@@ -168,36 +164,6 @@ async function saveSettings(accountId, data) {
     .insert({ account_id: accountId, data: JSON.stringify(data) })
     .onConflict('account_id')
     .merge()
-}
-
-async function firstAccountId() {
-  const row = await db('accounts').orderBy('id').first()
-  return row?.id ?? null
-}
-
-// The env PINs are a plaintext bootstrap for the very first account only (the
-// original single-tenant till); other accounts set their own PIN in the UI.
-async function envPinApplies(accountId) {
-  return accountId === (await firstAccountId())
-}
-// PINs are stored hashed (adminPinHash / cashierPinHash). Returns the role the
-// PIN unlocks ('admin' | 'cashier'), or null.
-async function verifyPin(accountId, pin) {
-  if (!pin) return null
-  const raw = await getRawSettings(accountId)
-  if (raw.adminPinHash   && bcrypt.compareSync(pin, raw.adminPinHash))   return 'admin'
-  if (raw.cashierPinHash && bcrypt.compareSync(pin, raw.cashierPinHash)) return 'cashier'
-  if (await envPinApplies(accountId)) {
-    if (!raw.adminPinHash   && ADMIN_PIN   && pin === ADMIN_PIN)   return 'admin'
-    if (!raw.cashierPinHash && CASHIER_PIN && pin === CASHIER_PIN) return 'cashier'
-  }
-  return null
-}
-// True when this account already has an admin PIN (its own, or the env bootstrap).
-async function hasAdminPin(accountId) {
-  const raw = await getRawSettings(accountId)
-  if (raw.adminPinHash) return true
-  return Boolean(ADMIN_PIN) && (await envPinApplies(accountId))
 }
 
 // ─── Promotions snapshot ───────────────────────────────────────────────────────
@@ -505,30 +471,17 @@ app.post('/api/auth/register', authLimiter, wrap(async (req, res) => {
 }))
 
 app.post('/api/auth/login', authLimiter, wrap(async (req, res) => {
-  const { pin, email, password } = req.body
+  const { email, password } = req.body
+  if (!email || !password) return res.status(400).json({ error: 'E-mail en wachtwoord verplicht' })
 
-  // Email + password (real accounts)
-  if (email && password) {
-    const user = await db('users').whereRaw('lower(email) = ?', [String(email).toLowerCase()]).first()
-    if (!user || !bcrypt.compareSync(password, user.password_hash))
-      return res.status(401).json({ error: 'Onjuiste inloggegevens' })
-    const m = await db('memberships').where({ user_id: user.id }).orderBy('id').first()
-    if (!m) return res.status(403).json({ error: 'Geen account gekoppeld' })
-    const role  = normRole(m.role)
-    const token = await createSession({ accountId: m.account_id, role, userId: user.id })
-    return res.json({ token, role })
-  }
-
-  // PIN (quick till login → resolves to the first account for now)
-  const acctId = await firstAccountId()
-  if (acctId && pin) {
-    const role = await verifyPin(acctId, pin)
-    if (role) {
-      const token = await createSession({ accountId: acctId, role, userId: null })
-      return res.json({ token, role })
-    }
-  }
-  res.status(401).json({ error: 'Verkeerde PIN' })
+  const user = await db('users').whereRaw('lower(email) = ?', [String(email).toLowerCase()]).first()
+  if (!user || !bcrypt.compareSync(password, user.password_hash))
+    return res.status(401).json({ error: 'Onjuiste inloggegevens' })
+  const m = await db('memberships').where({ user_id: user.id }).orderBy('id').first()
+  if (!m) return res.status(403).json({ error: 'Geen account gekoppeld' })
+  const role  = normRole(m.role)
+  const token = await createSession({ accountId: m.account_id, role, userId: user.id })
+  res.json({ token, role })
 }))
 
 app.post('/api/auth/logout', wrap(async (req, res) => {
@@ -652,22 +605,6 @@ app.delete('/api/display', wrap(async (req, res) => {
   res.json({ ok: true })
 }))
 
-// ─── PIN wijzigen ─────────────────────────────────────────────────────────────
-app.post('/api/auth/change-pin', requireAdmin, wrap(async (req, res) => {
-  const { currentPin, newPin, target } = req.body
-  // Verify the current admin PIN — unless none is set yet (first PIN setup).
-  if (await hasAdminPin(req.accountId)) {
-    if ((await verifyPin(req.accountId, currentPin)) !== 'admin')
-      return res.status(403).json({ error: 'Huidige PIN is onjuist' })
-  }
-  if (!newPin || String(newPin).length < 4) return res.status(400).json({ error: 'PIN moet minimaal 4 tekens zijn' })
-  const s = await getRawSettings(req.accountId)
-  const hash = bcrypt.hashSync(String(newPin), 10)
-  if (target === 'cashier') { s.cashierPinHash = hash; delete s.cashierPin }
-  else                      { s.adminPinHash   = hash; delete s.adminPin }
-  await saveSettings(req.accountId, s)
-  res.json({ ok: true })
-}))
 
 // ─── Accounts the current user belongs to + switching ────────────────────────────
 app.get('/api/auth/accounts', wrap(async (req, res) => {
@@ -1214,11 +1151,9 @@ app.get('/api/settings', wrap(async (req, res) => {
 
 app.put('/api/settings', requireAdmin, wrap(async (req, res) => {
   const body = { ...req.body }
-  // Never persist PINs in plaintext — hash any that come through (e.g. the setup
-  // wizard) into *PinHash and drop the plaintext keys.
-  if (body.adminPin)   { body.adminPinHash   = bcrypt.hashSync(String(body.adminPin), 10) }
-  if (body.cashierPin) { body.cashierPinHash = bcrypt.hashSync(String(body.cashierPin), 10) }
+  // Login PINs were removed; never let stray PIN keys get persisted.
   delete body.adminPin; delete body.cashierPin
+  delete body.adminPinHash; delete body.cashierPinHash
   // An empty sumupApiKey means "leave the stored key unchanged" (the client never
   // receives the key back, so it can't echo it). Only overwrite when a value is given.
   if (body.sumupApiKey === '' || body.sumupApiKey === undefined) delete body.sumupApiKey
