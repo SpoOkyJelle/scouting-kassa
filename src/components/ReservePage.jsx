@@ -34,6 +34,22 @@ export default function ReservePage() {
       .catch(() => { setError('Deze reserveringslink is niet (meer) beschikbaar.'); setLoading(false) })
   }, [])
 
+  // Use the account's own logo/favicon as the browser-tab icon + title.
+  useEffect(() => {
+    const acc = data?.account
+    if (!acc) return
+    if (acc.name) document.title = `Reserveren · ${acc.name}`
+    const icon = acc.faviconDataUrl
+    if (!icon) return
+    let link = document.querySelector("link[rel~='icon']")
+    if (!link) {
+      link = document.createElement('link')
+      link.rel = 'icon'
+      document.head.appendChild(link)
+    }
+    link.href = icon
+  }, [data])
+
   // Render the Cloudflare Turnstile widget when the server supplies a site key.
   const siteKey = data?.turnstileSiteKey
   useEffect(() => {
@@ -248,7 +264,7 @@ export default function ReservePage() {
           <span style={{ fontWeight: 700, color: 'var(--s800)' }}>Jouw reservering</span>
         </div>
         {cartItems.length === 0 ? (
-          <p style={{ color: 'var(--muted)', fontSize: '0.85rem', textAlign: 'center', padding: '0.75rem 0' }}>Nog niets gekozen — tik op een product.</p>
+          <p style={{ color: 'var(--muted)', fontSize: '0.85rem', textAlign: 'center', padding: '0.75rem 0' }}>Nog niets gekozen, selecteer een product.</p>
         ) : (
           <>
             {cartItems.map(({ product, qty }) => (
@@ -314,7 +330,7 @@ export default function ReservePage() {
         {fields.note && (
           <div style={{ marginTop: '0.75rem' }}>
             <label className="form-label">Opmerking{required.note ? ' *' : ''}</label>
-            <textarea className="form-input" rows={2} value={form.note} placeholder="Bijv. allergieën of wensen"
+            <textarea className="form-input" rows={2} value={form.note} placeholder="Bijv. extra poedersuiker."
               style={{ resize: 'vertical', minHeight: 52 }}
               onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))} />
           </div>

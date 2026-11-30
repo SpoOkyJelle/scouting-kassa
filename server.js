@@ -387,7 +387,13 @@ app.get('/reserve-data', wrap(async (req, res) => {
   const products = await scoped(accountId).table('products').orderBy('sort_order')
   res.json({
     ok: true,
-    account: { name: acc?.name || 'Reserveren', logoDataUrl: s.logoDataUrl || null },
+    account: {
+      name: acc?.name || 'Reserveren',
+      logoDataUrl: s.logoDataUrl || null,
+      // Browser-tab icon for the public page: the account's own favicon, or its
+      // logo as a fallback.
+      faviconDataUrl: s.faviconDataUrl || s.logoDataUrl || null,
+    },
     categories: s.categories || [],
     fields: s.reservationFields || SETTING_DEFAULTS.reservationFields,
     required: s.reservationRequired || SETTING_DEFAULTS.reservationRequired,
