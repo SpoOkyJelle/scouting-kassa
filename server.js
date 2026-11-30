@@ -1276,6 +1276,14 @@ app.get('/api/stats', wrap(async (req, res) => {
 
   const paidCount = receipts.filter((r) => r.paid).length
 
+  // Reservations: count how many came in, how many were picked up (= paid) and
+  // how many are still waiting, plus their total value.
+  const reservedReceipts    = receipts.filter((r) => r.reserved)
+  const reservationCount     = reservedReceipts.length
+  const reservationPickedUp  = reservedReceipts.filter((r) => r.paid).length
+  const reservationOpen      = reservationCount - reservationPickedUp
+  const reservationValue     = reservedReceipts.reduce((s, r) => s + calcTotal(r.items, r.discount_pct, r.promo_discount) + (r.donation || 0), 0)
+
   const revenueByHour = []
   for (let h = 0; h < 24; h++) {
     if (hourMap[h] != null) revenueByHour.push({ hour: `${String(h).padStart(2, '0')}:00`, revenue: Math.round(hourMap[h] * 100) / 100 })
@@ -1345,6 +1353,10 @@ app.get('/api/stats', wrap(async (req, res) => {
     receiptCount:    receipts.length,
     paidCount,
     unpaidCount:     receipts.length - paidCount,
+    reservationCount,
+    reservationPickedUp,
+    reservationOpen,
+    reservationValue: Math.round(reservationValue * 100) / 100,
     avgReceiptValue: receipts.length ? Math.round(totalRevenue / receipts.length * 100) / 100 : 0,
     topProducts,
     categoryStats,

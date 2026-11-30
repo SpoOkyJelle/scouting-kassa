@@ -6,7 +6,7 @@ import {
   TrendingUp, TrendingDown, CalendarDays, CheckCircle2, Clock,
   FileText, Divide, BarChart2, Trophy, Download, FileBarChart,
   ShoppingCart, RefreshCw, ArrowUpRight, Heart, Wallet,
-  Banknote, CreditCard, Smartphone, Layers, Sparkles,
+  Banknote, CreditCard, Smartphone, Layers, Sparkles, CalendarClock,
 } from 'lucide-react'
 import { useLang } from '../LangContext'
 import { useCategories } from '../CategoriesContext'
@@ -174,7 +174,10 @@ export default function Overzicht({ role }) {
     paymentBreakdown = {}, todayPaymentBreakdown = {},
     estimatedCosts = 0, estimatedProfit = 0,
     yesterdayRevenue = 0,
+    reservationCount = 0, reservationPickedUp = 0, reservationOpen = 0, reservationValue = 0,
   } = stats ?? {}
+
+  const reservationPct = reservationCount > 0 ? Math.round((reservationPickedUp / reservationCount) * 100) : 0
 
   const animRevenue = useCountUp(totalRevenue)
   const animProfit  = useCountUp(profit)
@@ -523,6 +526,50 @@ export default function Overzicht({ role }) {
                     accent="#8A6D9B" accentBg="#EFEAF2"
                   />
                 )}
+              </div>
+            </div>
+          )}
+
+          {/* ── Reserveringen ─────────────────────────────────────────────────── */}
+          {reservationCount > 0 && (
+            <div>
+              <SectionHead Icon={CalendarClock} label={t('stats_reservations')} color="#7C3AED" />
+              <div style={{
+                background: 'var(--surface)', border: '1px solid var(--border)',
+                borderRadius: 12, padding: '1rem 1.2rem',
+                boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
+              }}>
+                <div style={{ display: 'flex', gap: '1.5rem', marginBottom: '0.85rem', flexWrap: 'wrap' }}>
+                  {[
+                    { label: t('stats_reservations'),  value: reservationCount,     color: '#7C3AED' },
+                    { label: t('stats_res_pickedup'),  value: reservationPickedUp,  color: GREEN },
+                    { label: t('stats_res_open'),      value: reservationOpen,      color: '#C77A1A' },
+                    { label: t('stats_res_value'),     value: fmt(reservationValue), color: '#3C7A86' },
+                  ].map(item => (
+                    <div key={item.label} style={{ display: 'flex', alignItems: 'center', gap: 10, flex: '1 1 110px' }}>
+                      <div style={{ width: 10, height: 10, borderRadius: 3, background: item.color, flexShrink: 0 }} />
+                      <div>
+                        <div style={{ fontSize: '1rem', fontWeight: 800, color: item.color }}>{item.value}</div>
+                        <div style={{ fontSize: '0.72rem', color: 'var(--muted)' }}>{item.label}</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Picked-up progress */}
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4, fontSize: '0.72rem', color: 'var(--muted)' }}>
+                  <span>{t('stats_res_pickedup')} {reservationPct}%</span>
+                  <span>{reservationPickedUp}/{reservationCount}</span>
+                </div>
+                <div style={{ height: 8, borderRadius: 6, overflow: 'hidden', background: '#F1ECFB', display: 'flex' }}>
+                  {reservationPct > 0 && (
+                    <div style={{
+                      width: `${reservationPct}%`, background: '#7C3AED',
+                      borderRadius: reservationPct < 100 ? '6px 0 0 6px' : 6,
+                      transition: 'width 0.6s ease',
+                    }} />
+                  )}
+                </div>
               </div>
             </div>
           )}
