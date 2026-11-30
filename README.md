@@ -317,13 +317,27 @@ In Docker draaien de migraties automatisch bij elke start van de app-container
 
 ## Testing
 
-Er is op dit moment **nog geen geautomatiseerde testsuite** (geen test-framework,
-test-bestanden of `test`-script). De enige automatische check is de Docker
-**healthcheck** op `/healthz`, die enkel bevestigt dat de server draait.
+De standaard testopzet draait op **Vitest**, met **React Testing Library** voor
+componenten en **Supertest** voor de Express-API.
 
-Een logische eerste stap zou zijn: **Vitest + Supertest** voor de Express-API
-(waar de meeste logica zit), eventueel aangevuld met React Testing Library voor
-componenten en Playwright voor end-to-end-flows.
+```bash
+npm test          # watch-modus (lokaal ontwikkelen)
+npm run test:run  # eenmalig draaien (CI)
+```
+
+- **Config** — `vite.config.js` (`test`-blok): jsdom als standaardomgeving,
+  `globals: true`, en `src/test/setup.js` laadt de jest-dom-matchers.
+- **Frontend-tests** draaien in jsdom. API-tests kiezen Node via een
+  `// @vitest-environment node`-comment boven het bestand.
+- **Testbestanden liggen naast de code** (`*.test.js` / `*.test.jsx`):
+  - `src/promotions.test.js` — unit-tests van de promotie-engine (pure functie).
+  - `src/components/Toast.test.jsx` — component-test met React Testing Library.
+  - `server.test.js` — API-test met Supertest (importeert de Express-`app`).
+
+> `server.js` start alleen een listener als het direct wordt uitgevoerd
+> (`node server.js`); bij import door Supertest niet. De voorbeeld-API-test raakt
+> de database niet. Voor volledige `/api`-tests laat je `DATABASE_URL` naar een
+> wegwerp-testdatabase wijzen, draai je de migraties en seed je een account.
 
 ---
 

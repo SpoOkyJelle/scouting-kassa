@@ -1279,6 +1279,13 @@ app.use((err, _req, res, _next) => {
   res.status(500).json({ error: 'Serverfout' })
 })
 
-app.listen(PORT, () => {
-  console.log(`🍺  Tappy (multi-tenant/Postgres) draait op http://localhost:${PORT}`)
-})
+// Only start listening when this file is run directly (node server.js), not when
+// it is imported — e.g. by Supertest in the test suite, which drives `app` in-process.
+const invokedDirectly = process.argv[1] === fileURLToPath(import.meta.url)
+if (invokedDirectly) {
+  app.listen(PORT, () => {
+    console.log(`🍺  Tappy (multi-tenant/Postgres) draait op http://localhost:${PORT}`)
+  })
+}
+
+export default app
