@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { ShoppingCart, Plus, Minus, Check, CalendarClock, Loader2, Tag } from 'lucide-react'
 import { computePromotions } from '../promotions'
 
@@ -18,6 +18,10 @@ export default function ReservePage() {
   const [form, setForm]         = useState({ name: '', phone: '', pickup: '', note: '' })
   const [submitting, setSubmitting] = useState(false)
   const [done, setDone]         = useState(false)
+  const [trap, setTrap]         = useState('')          // honeypot — stays empty for humans
+  const [turnstileToken, setTurnstileToken] = useState('')
+  const widgetRef   = useRef(null)
+  const widgetIdRef = useRef(null)
 
   useEffect(() => {
     if (!TOKEN) { setError('Geen reserveringslink opgegeven.'); setLoading(false); return }
@@ -29,6 +33,35 @@ export default function ReservePage() {
       .then((d) => { setData(d); setLoading(false) })
       .catch(() => { setError('Deze reserveringslink is niet (meer) beschikbaar.'); setLoading(false) })
   }, [])
+
+  // Render the Cloudflare Turnstile widget when the server supplies a site key.
+  const siteKey = data?.turnstileSiteKey
+  useEffect(() => {
+    if (!siteKey || done) return
+    let cancelled = false
+    function render() {
+      if (cancelled || !window.turnstile || !widgetRef.current || widgetIdRef.current !== null) return
+      widgetIdRef.current = window.turnstile.render(widgetRef.current, {
+        sitekey: siteKey,
+        callback: (tok) => setTurnstileToken(tok),
+        'expired-callback': () => setTurnstileToken(''),
+        'error-callback': () => setTurnstileToken(''),
+      })
+    }
+    if (window.turnstile) { render() }
+    else {
+      let s = document.getElementById('cf-turnstile-js')
+      if (!s) {
+        s = document.createElement('script')
+        s.id = 'cf-turnstile-js'
+        s.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'
+        s.async = true; s.defer = true
+        document.head.appendChild(s)
+      }
+      s.addEventListener('load', render)
+    }
+    return () => { cancelled = true }
+  }, [siteKey, done])
 
   function addProduct(p) {
     setCart((prev) => ({ ...prev, [p.id]: prev[p.id] ? { ...prev[p.id], qty: prev[p.id].qty + 1 } : { product: p, qty: 1 } }))
@@ -67,6 +100,7 @@ export default function ReservePage() {
     if (cartItems.length === 0 || submitting) return
     const miss = firstMissing()
     if (miss) { setError(`${miss} is verplicht`); return }
+    if (siteKey && !turnstileToken) { setError('Rond eerst de verificatie af.'); return }
     setSubmitting(true)
     setError(null)
     // Turn the datetime-local value into a readable NL string for the note.
@@ -84,6 +118,8 @@ export default function ReservePage() {
           phone: fields.phone ? form.phone.trim() : '',
           pickup,
           note: fields.note ? form.note.trim() : '',
+          hp: trap,
+          turnstileToken,
           items: cartItems.map(({ product, qty }) => ({ product_id: product.id, quantity: qty })),
         }),
       })
@@ -138,7 +174,7 @@ export default function ReservePage() {
             </p>
           )}
           <button className="btn btn-outline" style={{ marginTop: '1.25rem' }}
-            onClick={() => { setDone(false); setCart({}); setForm({ name: '', phone: '', pickup: '', note: '' }) }}>
+            onClick={() => { setDone(false); setCart({}); setForm({ name: '', phone: '', pickup: '', note: '' }); setTrap(''); setTurnstileToken(''); widgetIdRef.current = null }}>
             Nog een reservering plaatsen
           </button>
         </div>
@@ -254,6 +290,13 @@ export default function ReservePage() {
         <input className="form-input" value={form.name} placeholder="Je naam"
           onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />
 
+        {/* Honeypot — hidden from real users; bots that fill it are dropped server-side. */}
+        <input
+          type="text" name="company" tabIndex={-1} autoComplete="off" aria-hidden="true"
+          value={trap} onChange={(e) => setTrap(e.target.value)}
+          style={{ position: 'absolute', left: '-9999px', width: 1, height: 1, opacity: 0 }}
+        />
+
         {fields.pickup && (
           <div style={{ marginTop: '0.75rem' }}>
             <label className="form-label">Ophaalmoment{required.pickup ? ' *' : ''}</label>
@@ -278,11 +321,18 @@ export default function ReservePage() {
         )}
       </div>
 
+      {/* Cloudflare Turnstile anti-bot check (only when the server provides a key) */}
+      {siteKey && (
+        <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '0.9rem' }}>
+          <div ref={widgetRef} />
+        </div>
+      )}
+
       {error && <p style={{ color: '#DC2626', fontSize: '0.85rem', textAlign: 'center', marginBottom: '0.75rem' }}>{error}</p>}
 
       <button className="btn btn-primary btn-full btn-lg"
         style={{ gap: 7, background: '#6D28D9' }}
-        disabled={!!missing || cartItems.length === 0 || submitting}
+        disabled={!!missing || cartItems.length === 0 || submitting || (!!siteKey && !turnstileToken)}
         onClick={submit}>
         {submitting ? <><Loader2 size={16} className="spin" /> Bezig…</> : <><CalendarClock size={16} /> Reservering plaatsen</>}
       </button>

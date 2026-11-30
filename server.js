@@ -45,6 +45,31 @@ const reserveLimiter = rateLimit({ windowMs: 10 * 60 * 1000, max: 20 })
 const ADMIN_PIN   = process.env.PIN || null
 const CASHIER_PIN = process.env.CASHIER_PIN || null
 
+// Optional Cloudflare Turnstile anti-bot check for the public reservation page.
+// When no secret is configured the check is skipped (the honeypot still runs).
+const TURNSTILE_SITE_KEY = process.env.TURNSTILE_SITE_KEY || ''
+const TURNSTILE_SECRET   = process.env.TURNSTILE_SECRET || ''
+
+// Verify a Turnstile token with Cloudflare. Returns true when the check passes,
+// and also true when Turnstile is not configured (so it stays optional).
+async function verifyTurnstile(token, ip) {
+  if (!TURNSTILE_SECRET) return true
+  if (!token) return false
+  try {
+    const body = new URLSearchParams({ secret: TURNSTILE_SECRET, response: String(token) })
+    if (ip) body.set('remoteip', ip)
+    const r = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body,
+    })
+    const data = await r.json()
+    return !!data.success
+  } catch {
+    return false
+  }
+}
+
 // Wrap async route handlers so rejections reach the error middleware.
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next)
 
@@ -367,6 +392,8 @@ app.get('/reserve-data', wrap(async (req, res) => {
     fields: s.reservationFields || SETTING_DEFAULTS.reservationFields,
     required: s.reservationRequired || SETTING_DEFAULTS.reservationRequired,
     texts: s.reservationTexts || SETTING_DEFAULTS.reservationTexts,
+    // Public Turnstile site key (null = anti-bot widget disabled for this server).
+    turnstileSiteKey: TURNSTILE_SITE_KEY || null,
     // Promotions ("acties") so the public page can preview discounts live. The
     // server re-computes the authoritative snapshot on create (recomputePromo).
     promotions: s.promotions || [],
@@ -384,7 +411,16 @@ app.post('/reserve', reserveLimiter, wrap(async (req, res) => {
   if (!(await accountHasCapability(accountId, 'reservations')))
     return res.status(404).json({ error: 'Reserveren is niet beschikbaar' })
 
-  const { name, phone, pickup, note, items } = req.body || {}
+  const { name, phone, pickup, note, items, hp, turnstileToken } = req.body || {}
+
+  // Honeypot: a hidden field real users never see. If it carries any value a bot
+  // filled it — silently accept so the bot thinks it worked, but create nothing.
+  if (hp && String(hp).trim()) return res.json({ ok: true })
+
+  // Cloudflare Turnstile (only enforced when configured on this server).
+  if (!(await verifyTurnstile(turnstileToken, req.ip)))
+    return res.status(400).json({ error: 'Verificatie mislukt. Vernieuw de pagina en probeer opnieuw.' })
+
   const cleanName = String(name || '').trim()
   if (!cleanName) return res.status(400).json({ error: 'Naam is verplicht' })
   if (!Array.isArray(items) || items.length === 0)
