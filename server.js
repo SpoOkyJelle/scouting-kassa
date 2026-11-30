@@ -38,6 +38,8 @@ function rateLimit({ windowMs, max }) {
   }
 }
 const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 30 })
+// Public reservation submissions: looser than auth, but still curbs spam/abuse.
+const reserveLimiter = rateLimit({ windowMs: 10 * 60 * 1000, max: 20 })
 
 // PIN fallback from env (used for account 1 until PINs are set per account).
 const ADMIN_PIN   = process.env.PIN || null
@@ -98,6 +100,9 @@ const SETTING_DEFAULTS = {
     { id: 'overig',       label: 'Overig',       icon: 'Tag',     color: '#8A8374' },
   ],
   promotions: [],
+  // Public reservation page: which optional customer fields are shown (name is
+  // always shown and required). Admin-configurable, so it is a SAFE setting key.
+  reservationFields: { pickup: true, phone: true, note: true },
 }
 
 // Raw stored settings (no defaults merged) — use when persisting a delta.
@@ -114,12 +119,12 @@ async function getSettings(accountId) {
 const SAFE_SETTING_KEYS = [
   'paymentUrl', 'paymentName', 'categories', 'promotions',
   'logoDataUrl', 'faviconDataUrl', 'sumupEnabled', 'sumupMerchantCode', 'sumupReaderId',
-  'onboarded',
+  'onboarded', 'reservationFields',
 ]
 
 // Strip secrets before sending settings to the client (any session can read them).
 function safeSettings(s) {
-  const { adminPin, cashierPin, adminPinHash, cashierPinHash, displayToken, sumupApiKey, ...safe } = s
+  const { adminPin, cashierPin, adminPinHash, cashierPinHash, displayToken, reservationToken, sumupApiKey, ...safe } = s
   // Expose whether a SumUp API key is configured, without leaking the key itself.
   safe.sumupApiKeySet = !!sumupApiKey
   return safe
@@ -247,6 +252,20 @@ async function ensureDisplayToken(accountId) {
   return token
 }
 
+// Public reservation page: opaque per-account token (settings.data.reservationToken).
+async function accountForReservationToken(token) {
+  if (!token) return null
+  const rows = await db('settings').whereRaw("data->>'reservationToken' = ?", [token]).select('account_id')
+  return rows[0]?.account_id ?? null
+}
+async function ensureReservationToken(accountId) {
+  const raw = await getRawSettings(accountId)
+  if (raw.reservationToken) return raw.reservationToken
+  const token = randomUUID().replace(/-/g, '')
+  await saveSettings(accountId, { ...raw, reservationToken: token })
+  return token
+}
+
 async function getDisplayPayload(accountId) {
   const data = { ...getState(accountId) }
   if (data.updatedAt && Date.now() - new Date(data.updatedAt).getTime() > 10 * 60 * 1000) data.active = false
@@ -320,6 +339,75 @@ app.get('/display-data', wrap(async (req, res) => {
   const accountId = await accountForDisplayToken(req.query.token)
   if (!accountId) return res.status(404).json({ error: 'Onbekende display' })
   res.json(await getDisplayPayload(accountId))
+}))
+
+// ─── Public reservation page (no auth; account via ?token=; gated by plan) ───────
+// Returns the public menu + which customer fields to show. 404 when the token is
+// unknown or the account's plan no longer includes the reservations capability.
+app.get('/reserve-data', wrap(async (req, res) => {
+  const accountId = await accountForReservationToken(req.query.token)
+  if (!accountId) return res.status(404).json({ error: 'Onbekende reserveringslink' })
+  if (!(await accountHasCapability(accountId, 'reservations')))
+    return res.status(404).json({ error: 'Reserveren is niet beschikbaar' })
+  const s = await getSettings(accountId)
+  const acc = await db('accounts').where({ id: accountId }).first()
+  const products = await scoped(accountId).table('products').orderBy('sort_order')
+  res.json({
+    ok: true,
+    account: { name: acc?.name || 'Reserveren', logoDataUrl: s.logoDataUrl || null },
+    categories: s.categories || [],
+    fields: s.reservationFields || SETTING_DEFAULTS.reservationFields,
+    products: products
+      .filter((p) => p.available !== false)
+      .map((p) => ({ id: p.id, name: p.name, price: p.price, category: p.category || 'overig' })),
+  })
+}))
+
+// Create a reservation. Prices and names are taken from the account's own
+// products server-side; the client only sends product ids and quantities.
+app.post('/reserve', reserveLimiter, wrap(async (req, res) => {
+  const accountId = await accountForReservationToken(req.query.token)
+  if (!accountId) return res.status(404).json({ error: 'Onbekende reserveringslink' })
+  if (!(await accountHasCapability(accountId, 'reservations')))
+    return res.status(404).json({ error: 'Reserveren is niet beschikbaar' })
+
+  const { name, phone, pickup, note, items } = req.body || {}
+  const cleanName = String(name || '').trim()
+  if (!cleanName) return res.status(400).json({ error: 'Naam is verplicht' })
+  if (!Array.isArray(items) || items.length === 0)
+    return res.status(400).json({ error: 'Kies minstens één product' })
+
+  // Resolve requested product ids against this account's own products.
+  const ids = [...new Set(items.map((i) => parseInt(i.product_id)).filter(Boolean))]
+  const products = ids.length ? await scoped(accountId).table('products').whereIn('id', ids) : []
+  const byId = Object.fromEntries(products.map((p) => [p.id, p]))
+  const lines = []
+  for (const i of items) {
+    const p = byId[parseInt(i.product_id)]
+    const qty = Math.max(0, Math.min(999, parseInt(i.quantity) || 0))
+    if (!p || qty === 0) continue
+    lines.push({ product_id: p.id, product_name: p.name, product_price: p.price, quantity: qty })
+  }
+  if (!lines.length) return res.status(400).json({ error: 'Geen geldige producten' })
+
+  // Compose the optional fields into the receipt note (one labelled line each).
+  const noteLines = []
+  if (pickup && String(pickup).trim()) noteLines.push(`Ophalen: ${String(pickup).trim()}`)
+  if (phone  && String(phone).trim())  noteLines.push(`Tel: ${String(phone).trim()}`)
+  if (note   && String(note).trim())   noteLines.push(String(note).trim())
+
+  const rec = await scoped(accountId).transaction(async (t) => {
+    const [r] = await t.insert('receipts', {
+      name: cleanName, note: noteLines.join('\n') || null, paid: false, reserved: true,
+      discount_pct: 0, donation: 0,
+      promo_discount: 0, promo_lines: JSON.stringify([]), payments: JSON.stringify([]),
+      created_at: new Date().toISOString(),
+    })
+    for (const l of lines) await t.insert('receipt_items', { receipt_id: r.id, ...l })
+    return r
+  })
+  await recomputePromo(accountId, rec.id)
+  res.json({ ok: true, id: rec.id })
 }))
 
 // ─── Auth (public) ──────────────────────────────────────────────────────────────
@@ -470,6 +558,15 @@ function requireCapability(cap) {
 // The display token lets the account's display device subscribe without logging in.
 app.get('/api/display-token', wrap(async (req, res) => {
   res.json({ token: await ensureDisplayToken(req.accountId) })
+}))
+
+// The account's public reservation link token (only on plans with the capability).
+app.get('/api/reservation-link', requireCapability('reservations'), wrap(async (req, res) => {
+  const s = await getSettings(req.accountId)
+  res.json({
+    token: await ensureReservationToken(req.accountId),
+    fields: s.reservationFields || SETTING_DEFAULTS.reservationFields,
+  })
 }))
 
 app.put('/api/display', wrap(async (req, res) => {
@@ -801,10 +898,11 @@ app.get('/api/receipts', wrap(async (req, res) => {
 
 app.post('/api/receipts', wrap(async (req, res) => {
   const a = req.accountId
-  const { name, items, note } = req.body
+  const { name, items, note, reserved } = req.body
   const rec = await scoped(a).transaction(async (t) => {
     const [r] = await t.insert('receipts', {
-      name: name || null, note: note || null, paid: false, discount_pct: 0, donation: 0,
+      name: name || null, note: note || null, paid: false, reserved: !!reserved,
+      discount_pct: 0, donation: 0,
       promo_discount: 0, promo_lines: JSON.stringify([]), payments: JSON.stringify([]),
       created_at: new Date().toISOString(),
     })
@@ -835,6 +933,7 @@ app.put('/api/receipts/:id', wrap(async (req, res) => {
     name:           req.body.name           !== undefined ? req.body.name : r.name,
     note:           req.body.note           !== undefined ? (req.body.note || null) : r.note,
     paid:           req.body.paid           !== undefined ? !!req.body.paid : r.paid,
+    reserved:       req.body.reserved       !== undefined ? !!req.body.reserved : r.reserved,
     discount_pct:   req.body.discount_pct   !== undefined ? (parseFloat(req.body.discount_pct) || 0) : r.discount_pct,
     donation:       req.body.donation       !== undefined ? (parseFloat(req.body.donation) || 0) : r.donation,
     payment_method: req.body.payment_method !== undefined ? (req.body.payment_method || null) : r.payment_method,

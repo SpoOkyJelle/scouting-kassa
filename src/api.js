@@ -108,6 +108,7 @@ export const changePin     = (data) => req('/auth/change-pin', { method: 'POST',
 export const updateDisplay = (data) => req('/display', { method: 'PUT',  body: JSON.stringify(data) })
 export const clearDisplay  = ()     => req('/display', { method: 'DELETE' })
 export const fetchDisplayToken = ()  => req('/display-token')   // { token }
+export const fetchReservationLink = () => req('/reservation-link')   // { token, fields }
 
 export async function logout() {
   const token = localStorage.getItem('kassa_token')
@@ -135,7 +136,7 @@ export const reorderProducts      = (order)               => req('/products/reor
 // ─── Receipts ─────────────────────────────────────────────────────────────
 
 export const fetchReceipts  = ()         => req('/receipts')
-export const createReceipt  = (name, items, note) => req('/receipts', { method: 'POST', body: JSON.stringify({ name, items, note }) })
+export const createReceipt  = (name, items, note, reserved = false) => req('/receipts', { method: 'POST', body: JSON.stringify({ name, items, note, reserved }) })
 export const fetchReceipt   = (id)       => req(`/receipts/${id}`)
 export const updateReceipt  = (id, data) => req(`/receipts/${id}`, { method: 'PUT', body: JSON.stringify(data) })
 export const deleteReceipt  = (id)       => req(`/receipts/${id}`, { method: 'DELETE' })

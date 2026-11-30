@@ -3,6 +3,7 @@ export const translations = {
     // Navigation
     receipts:    'Bonnen',
     new_receipt: 'Nieuwe Bon',
+    reservations_tab: 'Reserveren',
     products:    'Producten',
 
     // General
@@ -70,6 +71,23 @@ export const translations = {
     no_items_selected:        'Nog geen producten geselecteerd',
     create_receipt:           'Bon aanmaken',
     create_and_checkout:      'Aanmaken & afrekenen',
+    reservation:              'Reservering',
+    filter_reserved:          'Reservering',
+    pickup_pay:               'Ophalen & betalen',
+    saved:                    'Opgeslagen',
+    error_generic:            'Er ging iets mis',
+    res_link_title:           'Jouw reserveringslink',
+    res_link_intro:           'Deel deze link of QR-code op je website of social media. Mensen kunnen zo zelf online reserveren; de reservering komt binnen als onbetaalde bon met de tag “Reservering”.',
+    res_link_label:           'Publieke reserveringspagina',
+    res_link_open:            'Pagina openen',
+    res_link_copy:            'Link kopiëren',
+    res_fields_title:         'Velden op de reserveringspagina',
+    res_fields_hint:          'Kies welke gegevens de klant invult. Naam is altijd verplicht.',
+    res_field_name:           'Naam',
+    res_field_required:       'Verplicht',
+    res_field_pickup:         'Ophaalmoment',
+    res_field_phone:          'Telefoonnummer',
+    res_field_note:           'Opmerking',
     no_products_hint:         'Geen producten beschikbaar. Voeg eerst producten toe.',
     quick_select:             'Snelkeuze',
 
@@ -407,6 +425,7 @@ export const translations = {
     // Navigation
     receipts:    'Receipts',
     new_receipt: 'New Receipt',
+    reservations_tab: 'Reserve',
     products:    'Products',
 
     // General
@@ -474,6 +493,23 @@ export const translations = {
     no_items_selected:        'No products selected yet',
     create_receipt:           'Create receipt',
     create_and_checkout:      'Create & check out',
+    reservation:              'Reservation',
+    filter_reserved:          'Reservation',
+    pickup_pay:               'Pick up & pay',
+    saved:                    'Saved',
+    error_generic:            'Something went wrong',
+    res_link_title:           'Your reservation link',
+    res_link_intro:           'Share this link or QR code on your website or socials. People can reserve online themselves; the reservation arrives as an unpaid receipt tagged “Reservation”.',
+    res_link_label:           'Public reservation page',
+    res_link_open:            'Open page',
+    res_link_copy:            'Copy link',
+    res_fields_title:         'Fields on the reservation page',
+    res_fields_hint:          'Choose which details the customer fills in. Name is always required.',
+    res_field_name:           'Name',
+    res_field_required:       'Required',
+    res_field_pickup:         'Pickup time',
+    res_field_phone:          'Phone number',
+    res_field_note:           'Note',
     no_products_hint:         'No products available. Add products first.',
     quick_select:             'Quick select',
 

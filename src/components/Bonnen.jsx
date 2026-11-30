@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import {
   CheckCircle2, Clock, Trash2, Check, X, FileText,
   Calendar, Search, CheckSquare, StickyNote, Euro,
-  Banknote, CreditCard, Smartphone,
+  Banknote, CreditCard, Smartphone, CalendarClock,
 } from 'lucide-react'
 import { useLang } from '../LangContext'
 import { fetchReceipts, updateReceipt, deleteReceipt, bulkMarkPaid } from '../api'
@@ -118,8 +118,9 @@ export default function Bonnen({ onOpenDetail }) {
   const q = search.trim().toLowerCase()
   const visible = receipts
     .filter(r => {
-      if (filter === 'paid')   return  r.paid
-      if (filter === 'unpaid') return !r.paid
+      if (filter === 'paid')     return  r.paid
+      if (filter === 'unpaid')   return !r.paid
+      if (filter === 'reserved') return  r.reserved
       return true
     })
     .filter(r => {
@@ -222,9 +223,10 @@ export default function Bonnen({ onOpenDetail }) {
       {/* ── Filter toggle ────────────────────────────────────────────────── */}
       <div style={{ display: 'flex', background: 'var(--s100)', borderRadius: 8, padding: 3, gap: 2 }}>
         {[
-          { key: 'all',    label: `${t('all')} (${receipts.length})`,     Icon: Euro },
-          { key: 'unpaid', label: `${t('unpaid')} (${unpaidCount})`,  Icon: Clock },
-          { key: 'paid',   label: `${t('paid')} (${receipts.filter(r => r.paid).length})`, Icon: CheckCircle2 },
+          { key: 'all',      label: `${t('all')} (${receipts.length})`,     Icon: Euro },
+          { key: 'unpaid',   label: `${t('unpaid')} (${unpaidCount})`,  Icon: Clock },
+          { key: 'reserved', label: `${t('filter_reserved')} (${receipts.filter(r => r.reserved).length})`, Icon: CalendarClock },
+          { key: 'paid',     label: `${t('paid')} (${receipts.filter(r => r.paid).length})`, Icon: CheckCircle2 },
         ].map(({ key, label, Icon }) => (
           <button
             key={key}
@@ -305,7 +307,7 @@ export default function Bonnen({ onOpenDetail }) {
                 style={{
                   background: 'var(--surface)',
                   border: '1px solid var(--border)',
-                  borderLeft: `3px solid ${receipt.paid ? '#2E6B4E' : '#D97706'}`,
+                  borderLeft: `3px solid ${receipt.paid ? '#2E6B4E' : receipt.reserved ? '#7C3AED' : '#D97706'}`,
                   borderRadius: 12,
                   padding: '0.85rem 1rem',
                   cursor: 'pointer',
@@ -359,6 +361,16 @@ export default function Bonnen({ onOpenDetail }) {
                     </div>
                   </div>
                   <div style={{ display: 'flex', gap: 5, alignItems: 'center', flexShrink: 0 }}>
+                    {receipt.reserved && (
+                      <span style={{
+                        display: 'inline-flex', alignItems: 'center', gap: 4,
+                        padding: '3px 9px', borderRadius: 20,
+                        fontSize: '0.72rem', fontWeight: 700,
+                        background: '#EDE9FE', color: '#6D28D9',
+                      }}>
+                        <CalendarClock size={11} /> {t('reservation')}
+                      </span>
+                    )}
                     <span style={{
                       display: 'inline-flex', alignItems: 'center', gap: 4,
                       padding: '3px 9px', borderRadius: 20,
@@ -405,7 +417,7 @@ export default function Bonnen({ onOpenDetail }) {
                       >
                         {receipt.paid
                           ? <><X size={12} /> {t('mark_unpaid')}</>
-                          : <><Check size={12} /> {t('mark_paid')}</>}
+                          : <><Check size={12} /> {receipt.reserved ? t('pickup_pay') : t('mark_paid')}</>}
                       </button>
                       <button
                         className="btn btn-sm btn-ghost-danger"

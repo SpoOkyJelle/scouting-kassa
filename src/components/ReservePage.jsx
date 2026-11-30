@@ -1,0 +1,248 @@
+import { useState, useEffect } from 'react'
+import { ShoppingCart, Plus, Minus, Check, CalendarClock, Loader2 } from 'lucide-react'
+
+// Public, login-free reservation page. The account is identified by the opaque
+// ?token=… in the URL (see server /reserve-data and /reserve). People pick menu
+// items and leave their details; it lands in the dashboard as a reserved receipt.
+// Payment happens on pickup, so no payment is taken here.
+
+const fmt = (n) => `€ ${parseFloat(n ?? 0).toFixed(2)}`
+const TOKEN = new URLSearchParams(window.location.search).get('token') || ''
+
+export default function ReservePage() {
+  const [data, setData]         = useState(null)
+  const [loading, setLoading]   = useState(true)
+  const [error, setError]       = useState(null)
+  const [cart, setCart]         = useState({})          // productId → { product, qty }
+  const [form, setForm]         = useState({ name: '', phone: '', pickup: '', note: '' })
+  const [submitting, setSubmitting] = useState(false)
+  const [done, setDone]         = useState(false)
+
+  useEffect(() => {
+    if (!TOKEN) { setError('Geen reserveringslink opgegeven.'); setLoading(false); return }
+    fetch(`/reserve-data?token=${encodeURIComponent(TOKEN)}`)
+      .then(async (r) => {
+        if (!r.ok) throw new Error('unavailable')
+        return r.json()
+      })
+      .then((d) => { setData(d); setLoading(false) })
+      .catch(() => { setError('Deze reserveringslink is niet (meer) beschikbaar.'); setLoading(false) })
+  }, [])
+
+  function addProduct(p) {
+    setCart((prev) => ({ ...prev, [p.id]: prev[p.id] ? { ...prev[p.id], qty: prev[p.id].qty + 1 } : { product: p, qty: 1 } }))
+  }
+  function setQty(id, qty) {
+    setCart((prev) => {
+      if (qty <= 0) { const n = { ...prev }; delete n[id]; return n }
+      return { ...prev, [id]: { ...prev[id], qty } }
+    })
+  }
+
+  const cartItems = Object.values(cart)
+  const total = cartItems.reduce((s, { product, qty }) => s + product.price * qty, 0)
+  const fields = data?.fields || {}
+
+  async function submit() {
+    if (!form.name.trim() || cartItems.length === 0 || submitting) return
+    setSubmitting(true)
+    setError(null)
+    // Turn the datetime-local value into a readable NL string for the note.
+    let pickup = ''
+    if (fields.pickup && form.pickup) {
+      const d = new Date(form.pickup)
+      pickup = isNaN(d) ? form.pickup : d.toLocaleString('nl-NL', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+    }
+    try {
+      const res = await fetch(`/reserve?token=${encodeURIComponent(TOKEN)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: form.name.trim(),
+          phone: fields.phone ? form.phone.trim() : '',
+          pickup,
+          note: fields.note ? form.note.trim() : '',
+          items: cartItems.map(({ product, qty }) => ({ product_id: product.id, quantity: qty })),
+        }),
+      })
+      if (!res.ok) {
+        const e = await res.json().catch(() => ({}))
+        throw new Error(e.error || 'Reserveren mislukt')
+      }
+      setDone(true)
+    } catch (e) {
+      setError(e.message || 'Reserveren mislukt')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  // ── States ─────────────────────────────────────────────────────────────────
+  if (loading) {
+    return (
+      <div style={wrap}>
+        <div style={{ ...card, display: 'flex', alignItems: 'center', gap: 10, color: 'var(--muted)' }}>
+          <Loader2 size={18} className="spin" /> Laden…
+        </div>
+      </div>
+    )
+  }
+
+  if (error && !data) {
+    return (
+      <div style={wrap}>
+        <div style={{ ...card, textAlign: 'center' }}>
+          <CalendarClock size={34} style={{ color: 'var(--s300)' }} />
+          <p style={{ marginTop: 10, color: 'var(--s700)', fontWeight: 600 }}>{error}</p>
+        </div>
+      </div>
+    )
+  }
+
+  if (done) {
+    return (
+      <div style={wrap}>
+        <div style={{ ...card, textAlign: 'center', padding: '2.5rem 1.5rem' }}>
+          <div style={{ width: 64, height: 64, borderRadius: '50%', background: 'var(--g100, #EDF4EF)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 1rem' }}>
+            <Check size={32} color="#2E6B4E" strokeWidth={2.5} />
+          </div>
+          <h2 style={{ fontFamily: 'var(--display)', fontSize: '1.4rem', margin: '0 0 0.4rem', color: 'var(--s900)' }}>Bedankt, {form.name.trim()}!</h2>
+          <p style={{ color: 'var(--muted)', fontSize: '0.9rem', lineHeight: 1.5 }}>
+            Je reservering is ontvangen. Je betaalt bij het ophalen.
+          </p>
+          <button className="btn btn-outline" style={{ marginTop: '1.25rem' }}
+            onClick={() => { setDone(false); setCart({}); setForm({ name: '', phone: '', pickup: '', note: '' }) }}>
+            Nog een reservering plaatsen
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  // Group products by the account's category order; unknown categories fall last.
+  const cats = data.categories || []
+  const groups = cats
+    .map((c) => ({ cat: c, items: data.products.filter((p) => p.category === c.id) }))
+    .filter((g) => g.items.length)
+  const known = new Set(cats.map((c) => c.id))
+  const leftovers = data.products.filter((p) => !known.has(p.category))
+  if (leftovers.length) groups.push({ cat: { id: 'overig', label: 'Overig', color: '#8A8374' }, items: leftovers })
+
+  return (
+    <div style={wrap}>
+      {/* Header */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: '1rem' }}>
+        {data.account.logoDataUrl
+          ? <img src={data.account.logoDataUrl} alt="" style={{ height: 44, maxWidth: 160, objectFit: 'contain', borderRadius: 6 }} />
+          : <div style={{ width: 44, height: 44, borderRadius: 10, background: '#6D28D9', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><CalendarClock size={22} color="#fff" /></div>}
+        <div>
+          <div style={{ fontFamily: 'var(--display)', fontWeight: 800, fontSize: '1.25rem', color: 'var(--s900)', lineHeight: 1.1 }}>{data.account.name}</div>
+          <div style={{ fontSize: '0.82rem', color: 'var(--muted)' }}>Reserveer je bestelling</div>
+        </div>
+      </div>
+
+      {/* Menu */}
+      {data.products.length === 0 ? (
+        <div style={{ ...card, textAlign: 'center', color: 'var(--muted)' }}>Er zijn nog geen producten beschikbaar.</div>
+      ) : groups.map(({ cat, items }) => (
+        <div key={cat.id} style={{ marginBottom: '1.1rem' }}>
+          <div style={{ fontSize: '0.72rem', fontWeight: 700, color: cat.color || 'var(--muted)', marginBottom: '0.5rem', letterSpacing: '0.4px' }}>{cat.label}</div>
+          <div className="product-grid">
+            {items.map((p) => {
+              const inCart = cart[p.id]
+              return (
+                <div key={p.id} className={`product-tile ${inCart ? 'in-order' : ''}`}
+                  style={{ borderTopColor: (cat.color || '#8A8374') + (inCart ? '' : '60') }}
+                  onClick={() => addProduct(p)}>
+                  {inCart && <span className="tile-qty" style={{ background: cat.color || '#8A8374' }}>{inCart.qty}</span>}
+                  <div className="tile-name">{p.name}</div>
+                  <div className="tile-price" style={{ color: cat.color || 'var(--muted)' }}>{fmt(p.price)}</div>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      ))}
+
+      {/* Cart */}
+      <div style={{ ...card, marginBottom: '1rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: '0.6rem' }}>
+          <ShoppingCart size={16} color="#6D28D9" />
+          <span style={{ fontWeight: 700, color: 'var(--s800)' }}>Jouw reservering</span>
+        </div>
+        {cartItems.length === 0 ? (
+          <p style={{ color: 'var(--muted)', fontSize: '0.85rem', textAlign: 'center', padding: '0.75rem 0' }}>Nog niets gekozen — tik op een product.</p>
+        ) : (
+          <>
+            {cartItems.map(({ product, qty }) => (
+              <div key={product.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 0' }}>
+                <span style={{ flex: 1, fontSize: '0.9rem', color: 'var(--s800)' }}>{product.name}</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <button className="qty-btn" onClick={() => setQty(product.id, qty - 1)}><Minus size={13} /></button>
+                  <span style={{ minWidth: 18, textAlign: 'center', fontWeight: 700 }}>{qty}</span>
+                  <button className="qty-btn plus" onClick={() => setQty(product.id, qty + 1)}><Plus size={13} /></button>
+                </div>
+                <span style={{ minWidth: 64, textAlign: 'right', fontWeight: 700 }}>{fmt(product.price * qty)}</span>
+              </div>
+            ))}
+            <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1.5px solid var(--border)', marginTop: 8, paddingTop: 8, fontWeight: 800 }}>
+              <span>Totaal <span style={{ fontWeight: 500, fontSize: '0.78rem', color: 'var(--muted)' }}>(betaal bij ophalen)</span></span>
+              <span style={{ color: '#6D28D9' }}>{fmt(total)}</span>
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* Customer details */}
+      <div style={{ ...card, marginBottom: '1rem' }}>
+        <label className="form-label">Naam *</label>
+        <input className="form-input" value={form.name} placeholder="Je naam"
+          onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />
+
+        {fields.pickup && (
+          <div style={{ marginTop: '0.75rem' }}>
+            <label className="form-label">Ophaalmoment</label>
+            <input type="datetime-local" className="form-input" value={form.pickup}
+              onChange={(e) => setForm((f) => ({ ...f, pickup: e.target.value }))} />
+          </div>
+        )}
+        {fields.phone && (
+          <div style={{ marginTop: '0.75rem' }}>
+            <label className="form-label">Telefoonnummer</label>
+            <input type="tel" className="form-input" value={form.phone} placeholder="06…"
+              onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))} />
+          </div>
+        )}
+        {fields.note && (
+          <div style={{ marginTop: '0.75rem' }}>
+            <label className="form-label">Opmerking</label>
+            <textarea className="form-input" rows={2} value={form.note} placeholder="Bijv. allergieën of wensen"
+              style={{ resize: 'vertical', minHeight: 52 }}
+              onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))} />
+          </div>
+        )}
+      </div>
+
+      {error && <p style={{ color: '#DC2626', fontSize: '0.85rem', textAlign: 'center', marginBottom: '0.75rem' }}>{error}</p>}
+
+      <button className="btn btn-primary btn-full btn-lg"
+        style={{ gap: 7, background: '#6D28D9' }}
+        disabled={!form.name.trim() || cartItems.length === 0 || submitting}
+        onClick={submit}>
+        {submitting ? <><Loader2 size={16} className="spin" /> Bezig…</> : <><CalendarClock size={16} /> Reservering plaatsen</>}
+      </button>
+      <p style={{ fontSize: '0.74rem', color: 'var(--muted)', textAlign: 'center', margin: '0.75rem 0 2rem' }}>
+        Je betaalt bij het ophalen. Geen vooruitbetaling nodig.
+      </p>
+    </div>
+  )
+}
+
+const wrap = {
+  maxWidth: 560, margin: '0 auto', padding: '1.25rem 1rem',
+  minHeight: '100vh', background: 'var(--bg, #F7F6F3)',
+}
+const card = {
+  background: 'var(--surface, #fff)', border: '1px solid var(--border, #E5E1DA)',
+  borderRadius: 14, padding: '1.1rem 1.2rem', boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
+}

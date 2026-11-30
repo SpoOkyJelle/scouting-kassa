@@ -6,7 +6,7 @@
 // each higher tier repeats the lower tier's keys so checks stay a simple
 // `includes()`. Enforced today: 'inkoop' (Pro+) and 'sumup' (Business).
 
-const PRO_CAPS      = ['inkoop', 'donaties', 'stats-export', 'email-invites', 'team-10']
+const PRO_CAPS      = ['inkoop', 'donaties', 'stats-export', 'email-invites', 'team-10', 'reservations']
 const BUSINESS_CAPS = [...PRO_CAPS, 'sumup', 'multi-till', 'team-unlimited']
 
 export const PLANS = [
@@ -31,8 +31,8 @@ export const PLANS = [
     highlight: true,
     capabilities: PRO_CAPS,
     features: {
-      nl: ['Alles uit Gratis', 'Inkoop & donaties', 'Tot 10 teamleden', 'Statistieken & export', 'E-mailuitnodigingen'],
-      en: ['Everything in Free', 'Purchases & donations', 'Up to 10 team members', 'Stats & export', 'Email invitations'],
+      nl: ['Alles uit Gratis', 'Online reserveringspagina', 'Inkoop & donaties', 'Tot 10 teamleden', 'Statistieken & export', 'E-mailuitnodigingen'],
+      en: ['Everything in Free', 'Online reservations page', 'Purchases & donations', 'Up to 10 team members', 'Stats & export', 'Email invitations'],
     },
   },
   {

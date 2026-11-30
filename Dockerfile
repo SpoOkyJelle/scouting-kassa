@@ -4,7 +4,9 @@ FROM node:20-bookworm-slim
 
 WORKDIR /app
 
-COPY package*.json ./
+# .npmrc carries legacy-peer-deps=true, needed for `npm ci` to resolve the test
+# tooling's peer ranges. Copy it before installing so it takes effect here.
+COPY package*.json .npmrc ./
 RUN npm ci
 
 COPY . .

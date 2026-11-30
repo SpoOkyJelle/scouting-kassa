@@ -7,7 +7,7 @@ let _displayMountGen = 0
 import {
   ArrowLeft, Check, X, Trash2, Pencil, Calendar, Plus, Package,
   ChevronDown, ChevronUp, Printer, QrCode, Monitor, Calculator, StickyNote, Search, Heart,
-  Banknote, CreditCard, Smartphone, Layers, Tag,
+  Banknote, CreditCard, Smartphone, Layers, Tag, CalendarClock,
 } from 'lucide-react'
 import { useLang } from '../LangContext'
 import {
@@ -454,6 +454,16 @@ export default function BonDetail({ id, onBack }) {
               }}>
                 {isPaid ? <><Check size={11} /> {t('paid')}</> : <><X size={11} /> {t('unpaid')}</>}
               </span>
+              {receipt.reserved && (
+                <span style={{
+                  display: 'inline-flex', alignItems: 'center', gap: 5,
+                  padding: '4px 10px', borderRadius: 20,
+                  fontSize: '0.72rem', fontWeight: 700, letterSpacing: '0.4px',
+                  background: 'rgba(255,255,255,0.15)', color: '#fff',
+                }}>
+                  <CalendarClock size={11} /> {t('reservation')}
+                </span>
+              )}
               {isPaid && receipt.payments?.length > 0
                 ? receipt.payments.map(p => (
                     <span key={p.method} style={{
