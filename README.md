@@ -31,6 +31,7 @@ elk hun eigen kassa achter een eigen account, op dezelfde installatie.
 - [Integraties](#integraties)
 - [Database & migraties](#database--migraties)
 - [Testing](#testing)
+- [CI/CD (GitHub Actions)](#cicd-github-actions)
 - [Roadmap](#roadmap)
 
 ---
@@ -338,6 +339,41 @@ npm run test:run  # eenmalig draaien (CI)
 > (`node server.js`); bij import door Supertest niet. De voorbeeld-API-test raakt
 > de database niet. Voor volledige `/api`-tests laat je `DATABASE_URL` naar een
 > wegwerp-testdatabase wijzen, draai je de migraties en seed je een account.
+
+---
+
+## CI/CD (GitHub Actions)
+
+Twee workflows in `.github/workflows/`:
+
+- **`ci.yml`** — draait de testsuite bij elke push naar `main` en op pull
+  requests richting `main` (met een Postgres-service zodat de datalaag kan
+  verbinden).
+- **`deploy.yml`** — rolt een release uit naar de VPS wanneer je een
+  **versie-tag** (`v*`) pusht. Eerst draaien de tests; alleen als die slagen logt
+  de job via SSH in op de server, checkt de exacte tag uit en herbouwt/herstart
+  de Docker Compose-stack. Migraties draaien automatisch bij het starten van de
+  app-container.
+
+**Een release uitbrengen** (vanaf een al geteste `main`):
+
+```bash
+git tag v1.2.3
+git push origin v1.2.3
+```
+
+**Benodigde repository-secrets** (Settings → Secrets and variables → Actions):
+
+| Secret | Omschrijving |
+|---|---|
+| `VPS_HOST` | Hostname of IP van de server |
+| `VPS_USER` | SSH-gebruiker |
+| `VPS_SSH_KEY` | De **private** SSH-sleutel van die gebruiker (publieke helft in `~/.ssh/authorized_keys` op de server) |
+| `VPS_APP_DIR` | Absoluut pad naar de uitgecheckte repo op de server |
+| `VPS_PORT` | SSH-poort *(optioneel; standaard 22)* |
+
+> De deploy gebruikt de GitHub-environment **`production`**; daar kun je later
+> required reviewers of tag-restricties aan koppelen.
 
 ---
 

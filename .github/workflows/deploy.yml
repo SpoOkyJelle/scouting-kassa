@@ -1,0 +1,85 @@
+name: Deploy
+
+# Rolls out a release to the VPS when a version tag (e.g. v1.2.3) is pushed.
+# The flow: run the tests, then SSH into the server, check out the exact tag,
+# and rebuild/restart the Docker Compose stack. Database migrations run
+# automatically when the app container boots (see docker-entrypoint.sh).
+#
+# Cut a release from an already-tested main:
+#   git tag v1.2.3 && git push origin v1.2.3
+#
+# Required repository secrets (Settings → Secrets and variables → Actions):
+#   VPS_HOST     - server hostname or IP
+#   VPS_USER     - SSH user
+#   VPS_SSH_KEY  - that user's PRIVATE SSH key (the matching public key is in
+#                  the server's ~/.ssh/authorized_keys)
+#   VPS_APP_DIR  - absolute path to the checked-out repo on the server
+#   VPS_PORT     - SSH port (optional; defaults to 22 when unset)
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+
+    # Matches the knexfile default connection so the data layer's pool can connect.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: kassa
+          POSTGRES_PASSWORD: kassa
+          POSTGRES_DB: kassa
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U kassa"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+      - run: npm run test:run
+        env:
+          DATABASE_URL: postgres://kassa:kassa@localhost:5432/kassa
+
+  deploy:
+    name: Deploy to VPS
+    needs: test
+    runs-on: ubuntu-latest
+    # A GitHub Environment named "production" lets you add required reviewers or
+    # branch/tag restrictions later; harmless if you leave it unconfigured.
+    environment: production
+    steps:
+      - name: Deploy over SSH
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: ${{ secrets.VPS_PORT || '22' }}
+          envs: TAG,APP_DIR
+          script: |
+            set -euo pipefail
+            cd "$APP_DIR"
+            echo "Deploying tag $TAG in $APP_DIR"
+            git fetch --all --tags --prune
+            git checkout --force "$TAG"
+            docker compose --profile prod up -d --build
+            docker image prune -f
+            echo "Deploy of $TAG complete."
+        env:
+          TAG: ${{ github.ref_name }}
+          APP_DIR: ${{ secrets.VPS_APP_DIR }}

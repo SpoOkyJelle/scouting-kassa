@@ -1,0 +1,49 @@
+name: CI
+
+# Runs the test suite on every push to main and on pull requests targeting main.
+# Deployment is a separate workflow (deploy.yml) that triggers on version tags.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+
+    # The app's data layer opens a Postgres pool on import, so the test process
+    # needs a database to connect to. These creds match the knexfile default
+    # (postgres://kassa:kassa@localhost:5432/kassa).
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: kassa
+          POSTGRES_PASSWORD: kassa
+          POSTGRES_DB: kassa
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U kassa"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests
+        run: npm run test:run
+        env:
+          DATABASE_URL: postgres://kassa:kassa@localhost:5432/kassa
