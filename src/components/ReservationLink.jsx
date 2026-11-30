@@ -12,6 +12,7 @@ export default function ReservationLink() {
   const showToast = useToast()
   const [token, setToken]   = useState(null)
   const [fields, setFields] = useState({ pickup: true, phone: true, note: true })
+  const [required, setRequired] = useState({ pickup: false, phone: false, note: false })
   const [texts, setTexts]   = useState({ intro: '', info: '', confirmation: '' })
   const [loading, setLoading] = useState(true)
   const [copied, setCopied]   = useState(false)
@@ -21,8 +22,9 @@ export default function ReservationLink() {
     fetchReservationLink()
       .then((d) => {
         setToken(d.token)
-        if (d.fields) setFields(d.fields)
-        if (d.texts)  setTexts({ intro: '', info: '', confirmation: '', ...d.texts })
+        if (d.fields)   setFields(d.fields)
+        if (d.required) setRequired({ pickup: false, phone: false, note: false, ...d.required })
+        if (d.texts)    setTexts({ intro: '', info: '', confirmation: '', ...d.texts })
         setLoading(false)
       })
       .catch(() => setLoading(false))
@@ -46,17 +48,33 @@ export default function ReservationLink() {
     setCopied(true); setTimeout(() => setCopied(false), 2200)
   }
 
-  async function toggleField(key) {
-    const next = { ...fields, [key]: !fields[key] }
-    setFields(next)
-    try { await updateSettings({ reservationFields: next }); showToast(t('saved')) }
-    catch { setFields(fields); showToast(t('error_generic') || 'Opslaan mislukt', 'error') }
+  // mode: 'off' = hidden, 'optional' = shown, 'required' = shown + mandatory.
+  async function setFieldMode(key, mode) {
+    const nextFields   = { ...fields,   [key]: mode !== 'off' }
+    const nextRequired = { ...required, [key]: mode === 'required' }
+    const prevFields = fields, prevRequired = required
+    setFields(nextFields); setRequired(nextRequired)
+    try {
+      await updateSettings({ reservationFields: nextFields, reservationRequired: nextRequired })
+      showToast(t('saved'))
+    } catch {
+      setFields(prevFields); setRequired(prevRequired)
+      showToast(t('error_generic') || 'Opslaan mislukt', 'error')
+    }
   }
+
+  const modeOf = (key) => (!fields[key] ? 'off' : required[key] ? 'required' : 'optional')
 
   const FIELD_ROWS = [
     { key: 'pickup', label: t('res_field_pickup') },
     { key: 'phone',  label: t('res_field_phone') },
     { key: 'note',   label: t('res_field_note') },
+  ]
+
+  const MODES = [
+    { key: 'off',      label: t('res_field_mode_off') },
+    { key: 'optional', label: t('res_field_mode_optional') },
+    { key: 'required', label: t('res_field_mode_required') },
   ]
 
   const card = {
@@ -118,24 +136,35 @@ export default function ReservationLink() {
           </span>
         </div>
 
-        {FIELD_ROWS.map(({ key, label }) => (
-          <div key={key} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 0', borderBottom: '1px solid var(--border)' }}>
-            <span style={{ fontSize: '0.86rem', fontWeight: 600, color: 'var(--s800)' }}>{label}</span>
-            <button
-              onClick={() => toggleField(key)}
-              aria-pressed={!!fields[key]}
-              style={{
-                position: 'relative', width: 42, height: 24, borderRadius: 20, border: 'none', cursor: 'pointer',
-                background: fields[key] ? 'var(--primary)' : 'var(--s300)', transition: 'background 0.15s', flexShrink: 0,
-              }}
-            >
-              <span style={{
-                position: 'absolute', top: 3, left: fields[key] ? 21 : 3, width: 18, height: 18,
-                borderRadius: '50%', background: '#fff', transition: 'left 0.15s', boxShadow: '0 1px 2px rgba(0,0,0,0.3)',
-              }} />
-            </button>
-          </div>
-        ))}
+        {FIELD_ROWS.map(({ key, label }) => {
+          const cur = modeOf(key)
+          return (
+            <div key={key} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '10px 0', borderBottom: '1px solid var(--border)', flexWrap: 'wrap' }}>
+              <span style={{ fontSize: '0.86rem', fontWeight: 600, color: 'var(--s800)' }}>{label}</span>
+              <div style={{ display: 'flex', background: 'var(--s100)', borderRadius: 8, padding: 3, gap: 2 }}>
+                {MODES.map((m) => (
+                  <button
+                    key={m.key}
+                    onClick={() => setFieldMode(key, m.key)}
+                    aria-pressed={cur === m.key}
+                    style={{
+                      border: 'none', borderRadius: 6, padding: '5px 11px', cursor: 'pointer',
+                      fontSize: '0.76rem', fontWeight: 600, fontFamily: 'inherit', whiteSpace: 'nowrap',
+                      transition: 'all 0.15s',
+                      background: cur === m.key ? 'var(--surface)' : 'transparent',
+                      color: cur === m.key
+                        ? (m.key === 'required' ? '#B45309' : 'var(--s800)')
+                        : 'var(--muted)',
+                      boxShadow: cur === m.key ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
+                    }}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )
+        })}
       </div>
 
       {/* Free text shown on the public page */}

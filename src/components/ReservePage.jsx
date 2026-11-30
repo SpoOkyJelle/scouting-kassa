@@ -43,6 +43,18 @@ export default function ReservePage() {
   const cartItems = Object.values(cart)
   const subtotal = cartItems.reduce((s, { product, qty }) => s + product.price * qty, 0)
   const fields = data?.fields || {}
+  const required = data?.required || {}
+
+  // Returns the label of the first missing required field, or null when the form
+  // is complete. Name is always required; the others only when shown + flagged.
+  function firstMissing() {
+    if (!form.name.trim()) return 'Naam'
+    if (fields.pickup && required.pickup && !form.pickup)        return 'Ophaalmoment'
+    if (fields.phone  && required.phone  && !form.phone.trim())  return 'Telefoonnummer'
+    if (fields.note   && required.note   && !form.note.trim())   return 'Opmerking'
+    return null
+  }
+  const missing = firstMissing()
 
   // Live promotions ("acties") preview — mirrors the till. The server stores the
   // authoritative snapshot when the reservation is created.
@@ -52,7 +64,9 @@ export default function ReservePage() {
   const total = Math.max(0, subtotal - promoDiscount)
 
   async function submit() {
-    if (!form.name.trim() || cartItems.length === 0 || submitting) return
+    if (cartItems.length === 0 || submitting) return
+    const miss = firstMissing()
+    if (miss) { setError(`${miss} is verplicht`); return }
     setSubmitting(true)
     setError(null)
     // Turn the datetime-local value into a readable NL string for the note.
@@ -242,21 +256,21 @@ export default function ReservePage() {
 
         {fields.pickup && (
           <div style={{ marginTop: '0.75rem' }}>
-            <label className="form-label">Ophaalmoment</label>
+            <label className="form-label">Ophaalmoment{required.pickup ? ' *' : ''}</label>
             <input type="datetime-local" className="form-input" value={form.pickup}
               onChange={(e) => setForm((f) => ({ ...f, pickup: e.target.value }))} />
           </div>
         )}
         {fields.phone && (
           <div style={{ marginTop: '0.75rem' }}>
-            <label className="form-label">Telefoonnummer</label>
+            <label className="form-label">Telefoonnummer{required.phone ? ' *' : ''}</label>
             <input type="tel" className="form-input" value={form.phone} placeholder="06…"
               onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))} />
           </div>
         )}
         {fields.note && (
           <div style={{ marginTop: '0.75rem' }}>
-            <label className="form-label">Opmerking</label>
+            <label className="form-label">Opmerking{required.note ? ' *' : ''}</label>
             <textarea className="form-input" rows={2} value={form.note} placeholder="Bijv. allergieën of wensen"
               style={{ resize: 'vertical', minHeight: 52 }}
               onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))} />
@@ -268,7 +282,7 @@ export default function ReservePage() {
 
       <button className="btn btn-primary btn-full btn-lg"
         style={{ gap: 7, background: '#6D28D9' }}
-        disabled={!form.name.trim() || cartItems.length === 0 || submitting}
+        disabled={!!missing || cartItems.length === 0 || submitting}
         onClick={submit}>
         {submitting ? <><Loader2 size={16} className="spin" /> Bezig…</> : <><CalendarClock size={16} /> Reservering plaatsen</>}
       </button>

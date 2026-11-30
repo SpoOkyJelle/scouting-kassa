@@ -103,6 +103,10 @@ const SETTING_DEFAULTS = {
   // Public reservation page: which optional customer fields are shown (name is
   // always shown and required). Admin-configurable, so it is a SAFE setting key.
   reservationFields: { pickup: true, phone: true, note: true },
+  // Which of the shown optional fields are mandatory. A field counts as required
+  // only when it is both shown (reservationFields) and flagged here. Name is
+  // always required regardless.
+  reservationRequired: { pickup: false, phone: false, note: false },
   // Public reservation page: free text the account can show — a welcome line at
   // the top, an info block (e.g. opening hours / pickup location), and a message
   // on the confirmation screen. Empty strings are simply hidden.
@@ -123,7 +127,7 @@ async function getSettings(accountId) {
 const SAFE_SETTING_KEYS = [
   'paymentUrl', 'paymentName', 'categories', 'promotions',
   'logoDataUrl', 'faviconDataUrl', 'sumupEnabled', 'sumupMerchantCode', 'sumupReaderId',
-  'onboarded', 'reservationFields', 'reservationTexts',
+  'onboarded', 'reservationFields', 'reservationRequired', 'reservationTexts',
 ]
 
 // Strip secrets before sending settings to the client (any session can read them).
@@ -361,6 +365,7 @@ app.get('/reserve-data', wrap(async (req, res) => {
     account: { name: acc?.name || 'Reserveren', logoDataUrl: s.logoDataUrl || null },
     categories: s.categories || [],
     fields: s.reservationFields || SETTING_DEFAULTS.reservationFields,
+    required: s.reservationRequired || SETTING_DEFAULTS.reservationRequired,
     texts: s.reservationTexts || SETTING_DEFAULTS.reservationTexts,
     // Promotions ("acties") so the public page can preview discounts live. The
     // server re-computes the authoritative snapshot on create (recomputePromo).
@@ -384,6 +389,19 @@ app.post('/reserve', reserveLimiter, wrap(async (req, res) => {
   if (!cleanName) return res.status(400).json({ error: 'Naam is verplicht' })
   if (!Array.isArray(items) || items.length === 0)
     return res.status(400).json({ error: 'Kies minstens één product' })
+
+  // Enforce the account's required-field rules server-side (a field counts only
+  // when it is both shown and flagged required). The client validates too, but
+  // the public page is unauthenticated so we can't trust it.
+  const s = await getSettings(accountId)
+  const shown = s.reservationFields || SETTING_DEFAULTS.reservationFields
+  const req_ = s.reservationRequired || SETTING_DEFAULTS.reservationRequired
+  const values = { pickup, phone, note }
+  const LABELS = { pickup: 'Ophaalmoment', phone: 'Telefoonnummer', note: 'Opmerking' }
+  for (const k of ['pickup', 'phone', 'note']) {
+    if (shown[k] && req_[k] && !String(values[k] || '').trim())
+      return res.status(400).json({ error: `${LABELS[k]} is verplicht` })
+  }
 
   // Resolve requested product ids against this account's own products.
   const ids = [...new Set(items.map((i) => parseInt(i.product_id)).filter(Boolean))]
@@ -574,6 +592,7 @@ app.get('/api/reservation-link', requireCapability('reservations'), wrap(async (
   res.json({
     token: await ensureReservationToken(req.accountId),
     fields: s.reservationFields || SETTING_DEFAULTS.reservationFields,
+    required: s.reservationRequired || SETTING_DEFAULTS.reservationRequired,
     texts: s.reservationTexts || SETTING_DEFAULTS.reservationTexts,
   })
 }))
