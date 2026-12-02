@@ -1884,9 +1884,32 @@ app.use((err, _req, res, _next) => {
 // it is imported — e.g. by Supertest in the test suite, which drives `app` in-process.
 const invokedDirectly = process.argv[1] === fileURLToPath(import.meta.url)
 if (invokedDirectly) {
-  app.listen(PORT, () => {
+  const server = app.listen(PORT, () => {
     console.log(`🍺  Tappy (multi-tenant/Postgres) draait op http://localhost:${PORT}`)
   })
+
+  // Graceful shutdown on redeploy/stop: stop accepting connections, close the
+  // live display (SSE) streams that would otherwise keep the socket open, drain
+  // the DB pool, then exit. A hard timeout guarantees we never hang the deploy.
+  let shuttingDown = false
+  async function shutdown(signal) {
+    if (shuttingDown) return
+    shuttingDown = true
+    console.log(`[kassa] ${signal} ontvangen — netjes afsluiten…`)
+    const force = setTimeout(() => { console.error('[kassa] afsluiten duurde te lang, forceer exit'); process.exit(1) }, 10000)
+    force.unref()
+    for (const set of sseClients.values()) {
+      for (const res of set) { try { res.end() } catch { /* already gone */ } }
+      set.clear()
+    }
+    server.close(async () => {
+      try { await db.destroy() } catch (err) { console.error('[kassa] db.destroy:', err.message) }
+      clearTimeout(force)
+      process.exit(0)
+    })
+  }
+  process.on('SIGTERM', () => shutdown('SIGTERM'))
+  process.on('SIGINT',  () => shutdown('SIGINT'))
 }
 
 export default app

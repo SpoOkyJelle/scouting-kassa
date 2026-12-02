@@ -5,5 +5,30 @@
 
 {$DOMAIN:localhost} {
 	encode gzip
+
+	# ── Security headers ──────────────────────────────────────────────────────
+	header {
+		# Force HTTPS for a year (ignored by browsers over plain HTTP, so safe on
+		# localhost; takes effect once a real cert is served).
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		# Don't let browsers MIME-sniff responses into a different type.
+		X-Content-Type-Options "nosniff"
+		# Clickjacking protection — the app is never meant to be framed elsewhere.
+		X-Frame-Options "SAMEORIGIN"
+		# Trim the referrer sent to third parties (e.g. when opening a payment link).
+		Referrer-Policy "strict-origin-when-cross-origin"
+		# Lock down powerful browser features the app doesn't use.
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+		# Don't advertise the server software.
+		-Server
+	}
+
+	# A Content-Security-Policy is intentionally NOT enabled by default: it needs
+	# testing against the inline styles the UI uses and the Cloudflare Turnstile
+	# widget on the public /reserve page. To enable it, start from this and verify
+	# every page (especially /reserve) still works, then uncomment:
+	#
+	# header Content-Security-Policy "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; connect-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
+
 	reverse_proxy app:3001
 }

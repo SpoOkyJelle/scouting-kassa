@@ -174,6 +174,13 @@ dev`; needs DATABASE_URL in .env matching POSTGRES_PASSWORD.
   (existing donaties rows stay and still count in /api/stats, which is ungated — their own data).
 - NOT done (larger, needs a running DB + frontend work): `/api/stats` and `/api/receipts` load full history
   into memory (push date filters/aggregation into SQL; paginate the receipts list). N+1 in /popular & /kas.
+- Infra hardening: Caddyfile sets security headers (HSTS, nosniff, X-Frame-Options SAMEORIGIN,
+  Referrer-Policy, Permissions-Policy, -Server); a CSP is written but commented out (must be tested against
+  inline styles + Turnstile on /reserve before enabling). server.js has SIGTERM/SIGINT graceful shutdown
+  (ends SSE, server.close, db.destroy, 10s force-exit). Dockerfile runs as `USER node`. package.json pins
+  `engines.node >=20`. `scripts/backup-db.sh`: pg_dump of the compose db → gzip in BACKUP_DIR with
+  RETENTION_DAYS pruning (for a VPS cron); restore via `psql`. Offline-at-the-till buffering NOT built
+  (known product gap).
 
 **Known gaps / next:**
 - `.env` password mismatch: `DATABASE_URL=...kassa:kassa...` but `POSTGRES_PASSWORD=change_me`, so

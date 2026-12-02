@@ -2,6 +2,9 @@
   "name": "tappy-pos",
   "version": "1.0.0",
   "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "dev": "concurrently \"nodemon --ignore kassa.db --ignore kassa.db-wal --ignore kassa.db-shm server.js\" \"wait-on tcp:3001 && vite\"",
     "build": "vite build",
