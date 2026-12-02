@@ -160,6 +160,21 @@ dev`; needs DATABASE_URL in .env matching POSTGRES_PASSWORD.
 - Suspend/delete accounts intentionally NOT built yet (needs login/middleware enforcement). Revenue sums
   skipped (needs the promotion logic); shows receipt counts instead. Possible next steps.
 
+**Hardening pass (from a full-app review).**
+- Timezone: `process.env.TZ` defaults to `Europe/Amsterdam` at server start (overridable; also set in
+  docker-compose + .env.example). Fixes day/hour boundaries in `/api/stats` (and kas/dagrapport) that were
+  computed in the container's UTC via `new Date().toDateString()/.getHours()`.
+- Session revocation: `deleteSessionsForMembership(userId, accountId)` drops a user's sessions on an account;
+  called from `PUT/DELETE /api/team/member/:userId` so a demoted/removed member loses access immediately
+  (previously the 7-day session kept the old role). `switch` already handled its own case.
+- Unknown `/api/*` routes now return JSON 404 (`app.use('/api', …)` before the SPA `*` fallback) instead of
+  index.html/200. Receipt-item quantity is clamped to 1..999 (parseInt) on POST/PUT items.
+- Donaties = Pro-only (decided): the App.jsx tab now carries `capability: 'donaties'` and all four
+  `/api/donaties` routes use `requireCapability('donaties')`. Free accounts no longer see or can call it
+  (existing donaties rows stay and still count in /api/stats, which is ungated — their own data).
+- NOT done (larger, needs a running DB + frontend work): `/api/stats` and `/api/receipts` load full history
+  into memory (push date filters/aggregation into SQL; paginate the receipts list). N+1 in /popular & /kas.
+
 **Known gaps / next:**
 - `.env` password mismatch: `DATABASE_URL=...kassa:kassa...` but `POSTGRES_PASSWORD=change_me`, so
   host `npm run migrate`/`npm run dev` need the URL fixed to `kassa:change_me@localhost:5432`.

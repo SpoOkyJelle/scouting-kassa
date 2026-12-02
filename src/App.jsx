@@ -30,7 +30,7 @@ const TABS = [
   { id: 'reservations', Icon: CalendarClock, labelKey: 'reservations_tab', roles: ['admin'], capability: 'reservations' },
   { id: 'overview',  Icon: BarChart2,     labelKey: 'overview',    roles: ['admin','cashier'] },
   { id: 'inkoop',    Icon: ShoppingCart,  labelKey: 'inkoop_tab',    roles: ['admin'], capability: 'inkoop' },
-  { id: 'donaties',  Icon: Heart,         labelKey: 'donaties_tab',  roles: ['admin', 'cashier'] },
+  { id: 'donaties',  Icon: Heart,         labelKey: 'donaties_tab',  roles: ['admin', 'cashier'], capability: 'donaties' },
   { id: 'products',  Icon: Package,       labelKey: 'products',    roles: ['admin'] },
 ]
 

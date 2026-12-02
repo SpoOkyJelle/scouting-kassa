@@ -38,6 +38,8 @@ services:
       MOLLIE_API_KEY: ${MOLLIE_API_KEY:-}
       # Comma-separated e-mails with platform-admin access to the /admin dashboard.
       SUPERADMIN_EMAILS: ${SUPERADMIN_EMAILS:-}
+      # Timezone for day/hour boundaries in stats & cash reconciliation.
+      TZ: ${TZ:-Europe/Amsterdam}
     # Published on localhost so you can reach the app directly during local
     # testing (http://localhost:3001). In production Caddy proxies to it over the
     # internal network; this localhost binding stays private to the host.

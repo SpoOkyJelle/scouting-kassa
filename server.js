@@ -14,6 +14,11 @@ import {
 } from './src/mollie.js'
 import { db, scoped } from './db/index.js'
 
+// Pin the process timezone so day/hour boundaries in stats, the day report and
+// the cash reconciliation are computed in Dutch local time (DST-aware) instead of
+// the container's default UTC. Overridable via the TZ env; set before any Date use.
+if (!process.env.TZ) process.env.TZ = 'Europe/Amsterdam'
+
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const app  = express()
 const PORT = 3001
@@ -251,6 +256,15 @@ async function deleteSession(token) {
   if (!token) return
   sessionCache.delete(token)
   await db('sessions').where({ token }).del().catch(() => {})
+}
+
+// Revoke every session a user holds on one account — used when their membership
+// is removed or their role changes, so a stale session can't keep the old access.
+async function deleteSessionsForMembership(userId, accountId) {
+  if (!userId || !accountId) return
+  const rows = await db('sessions').where({ user_id: userId, account_id: accountId }).select('token')
+  for (const r of rows) sessionCache.delete(r.token)
+  await db('sessions').where({ user_id: userId, account_id: accountId }).del().catch(() => {})
 }
 
 // ─── Settings (per account) ────────────────────────────────────────────────────
@@ -1170,6 +1184,8 @@ app.put('/api/team/member/:userId', requireAdmin, wrap(async (req, res) => {
   if (m.role === 'owner') return res.status(403).json({ error: 'De eigenaar kan niet gewijzigd worden' })
   const role = req.body.role === 'admin' ? 'admin' : 'cashier'
   await db('memberships').where({ id: m.id }).update({ role })
+  // Drop the member's active sessions so the new role takes effect on next request.
+  await deleteSessionsForMembership(uid, req.accountId)
   res.json({ ok: true })
 }))
 
@@ -1180,6 +1196,8 @@ app.delete('/api/team/member/:userId', requireAdmin, wrap(async (req, res) => {
   if (!m) return res.status(404).json({ error: 'Lid niet gevonden' })
   if (m.role === 'owner') return res.status(403).json({ error: 'De eigenaar kan niet verwijderd worden' })
   await db('memberships').where({ id: m.id }).del()
+  // Revoke the removed member's sessions on this account immediately.
+  await deleteSessionsForMembership(uid, req.accountId)
   res.json({ ok: true })
 }))
 
@@ -1432,8 +1450,9 @@ app.post('/api/receipts/:id/items', wrap(async (req, res) => {
   if (!(await scoped(a).table('receipts').where({ id: receiptId }).first()))
     return res.status(404).json({ error: 'Not found' })
   const { product_id, product_name, product_price, quantity } = req.body
+  const qty = Math.max(1, Math.min(999, parseInt(quantity) || 1))
   const [item] = await scoped(a).insert('receipt_items', {
-    receipt_id: receiptId, product_id, product_name, product_price, quantity: quantity ?? 1,
+    receipt_id: receiptId, product_id, product_name, product_price, quantity: qty,
   })
   const promo = await recomputePromo(a, receiptId)
   await autoUpdateDisplay(a, receiptId)
@@ -1444,7 +1463,8 @@ app.put('/api/receipts/:id/items/:itemId', wrap(async (req, res) => {
   const a = req.accountId
   const receiptId = parseInt(req.params.id)
   const itemId    = parseInt(req.params.itemId)
-  const n = await scoped(a).table('receipt_items').where({ id: itemId, receipt_id: receiptId }).update({ quantity: req.body.quantity })
+  const qty = Math.max(1, Math.min(999, parseInt(req.body.quantity) || 1))
+  const n = await scoped(a).table('receipt_items').where({ id: itemId, receipt_id: receiptId }).update({ quantity: qty })
   if (!n) return res.status(404).json({ error: 'Item not found' })
   const item = await scoped(a).table('receipt_items').where({ id: itemId }).first()
   const promo = await recomputePromo(a, receiptId)
@@ -1496,12 +1516,12 @@ app.delete('/api/inkoop/:id', requireAdmin, requireCapability('inkoop'), wrap(as
   res.json({ ok: true })
 }))
 
-// ─── Losse donaties ───────────────────────────────────────────────────────────
-app.get('/api/donaties', wrap(async (req, res) => {
+// ─── Losse donaties (Pro-capability 'donaties') ─────────────────────────────────
+app.get('/api/donaties', requireCapability('donaties'), wrap(async (req, res) => {
   res.json(await scoped(req.accountId).table('donaties').orderBy('created_at', 'desc'))
 }))
 
-app.post('/api/donaties', wrap(async (req, res) => {
+app.post('/api/donaties', requireCapability('donaties'), wrap(async (req, res) => {
   const { name, amount, date, note } = req.body
   if (amount === undefined) return res.status(400).json({ error: 'amount required' })
   const [row] = await scoped(req.accountId).insert('donaties', {
@@ -1512,7 +1532,7 @@ app.post('/api/donaties', wrap(async (req, res) => {
   res.json(row)
 }))
 
-app.put('/api/donaties/:id', wrap(async (req, res) => {
+app.put('/api/donaties/:id', requireCapability('donaties'), wrap(async (req, res) => {
   const a = req.accountId
   const id = parseInt(req.params.id)
   const don = await scoped(a).table('donaties').where({ id }).first()
@@ -1526,7 +1546,7 @@ app.put('/api/donaties/:id', wrap(async (req, res) => {
   res.json(await scoped(a).table('donaties').where({ id }).first())
 }))
 
-app.delete('/api/donaties/:id', wrap(async (req, res) => {
+app.delete('/api/donaties/:id', requireCapability('donaties'), wrap(async (req, res) => {
   await scoped(req.accountId).table('donaties').where({ id: parseInt(req.params.id) }).del()
   res.json({ ok: true })
 }))
@@ -1843,6 +1863,10 @@ app.get('/healthz', wrap(async (_req, res) => {
     res.status(503).json({ status: 'db_unavailable' })
   }
 }))
+
+// Unknown API routes get a JSON 404 instead of falling through to the SPA shell
+// (which would return index.html with a 200 and confuse API clients).
+app.use('/api', (_req, res) => res.status(404).json({ error: 'Niet gevonden' }))
 
 // ─── SPA fallback ─────────────────────────────────────────────────────────────
 app.get('*', (_req, res) => {
