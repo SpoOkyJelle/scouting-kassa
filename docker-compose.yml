@@ -36,6 +36,8 @@ services:
       # subscription billing. Leave MOLLIE_API_KEY empty to disable billing.
       APP_URL: ${APP_URL:-}
       MOLLIE_API_KEY: ${MOLLIE_API_KEY:-}
+      # Comma-separated e-mails with platform-admin access to the /admin dashboard.
+      SUPERADMIN_EMAILS: ${SUPERADMIN_EMAILS:-}
     # Published on localhost so you can reach the app directly during local
     # testing (http://localhost:3001). In production Caddy proxies to it over the
     # internal network; this localhost binding stays private to the host.

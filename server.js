@@ -733,6 +733,24 @@ function requireAdmin(req, res, next) {
   next()
 }
 
+// ─── Platform super-admin (Tappy owner) ─────────────────────────────────────────
+// Cross-account access, gated by an email whitelist in SUPERADMIN_EMAILS (comma-
+// separated). Only password sessions qualify (a PIN session has no user). Keeps
+// the owner tooling out of the per-account role system entirely.
+const SUPERADMIN_EMAILS = (process.env.SUPERADMIN_EMAILS || '')
+  .split(',').map(s => s.trim().toLowerCase()).filter(Boolean)
+
+async function isSuperadmin(userId) {
+  if (!userId || SUPERADMIN_EMAILS.length === 0) return false
+  const u = await db('users').where({ id: userId }).first()
+  return !!u && SUPERADMIN_EMAILS.includes(String(u.email).toLowerCase())
+}
+
+const requireSuperadmin = wrap(async (req, res, next) => {
+  if (!(await isSuperadmin(req.userId))) return res.status(403).json({ error: 'Geen toegang' })
+  next()
+})
+
 // Resolve the account's current plan, then check whether it unlocks a capability.
 async function accountHasCapability(accountId, cap) {
   let acc = await db('accounts').where({ id: accountId }).first()
@@ -971,6 +989,129 @@ app.post('/api/account/billing/sync', requireAdmin, wrap(async (req, res) => {
   }
   const fresh = await db('accounts').where({ id: req.accountId }).first()
   res.json(accountView(fresh))
+}))
+
+// ─── Platform admin dashboard (Tappy owner / super-admin only) ───────────────────
+
+// Is the current session a platform super-admin? The /admin UI calls this to
+// decide whether to render the dashboard (and never needs a 403 to find out).
+app.get('/api/admin/whoami', wrap(async (req, res) => {
+  res.json({ superadmin: await isSuperadmin(req.userId) })
+}))
+
+// All accounts with at-a-glance metrics. Uses the raw db (cross-account) on
+// purpose — the tenant-scoped layer would pin everything to one account_id.
+app.get('/api/admin/accounts', requireSuperadmin, wrap(async (req, res) => {
+  const accounts = await db('accounts').orderBy('id')
+
+  const [prod, recAll, recPaid, mem, don] = await Promise.all([
+    db('products').select('account_id').count('* as n').groupBy('account_id'),
+    db('receipts').select('account_id').count('* as n').max('created_at as last').groupBy('account_id'),
+    db('receipts').where('paid', true).select('account_id').count('* as n').groupBy('account_id'),
+    db('memberships').select('account_id').count('* as n').groupBy('account_id'),
+    db('donaties').select('account_id').sum('amount as amt').groupBy('account_id'),
+  ])
+  const index = (rows) => {
+    const m = new Map()
+    for (const r of rows) m.set(Number(r.account_id), r)
+    return m
+  }
+  const pm = index(prod), ra = index(recAll), rp = index(recPaid), mm = index(mem), dm = index(don)
+
+  res.json(accounts.map(a => ({
+    id: a.id,
+    name: a.name,
+    plan: a.plan || DEFAULT_PLAN,
+    billingStatus: a.billing_status || 'none',
+    renewsAt: a.plan_renews_at || null,
+    status: a.status || 'active',
+    createdAt: a.created_at || null,
+    hasMollieSubscription: !!a.mollie_subscription_id,
+    metrics: {
+      products:     Number(pm.get(a.id)?.n || 0),
+      receipts:     Number(ra.get(a.id)?.n || 0),
+      paidReceipts: Number(rp.get(a.id)?.n || 0),
+      members:      Number(mm.get(a.id)?.n || 0),
+      donations:    Number(dm.get(a.id)?.amt || 0),
+      lastActivity: ra.get(a.id)?.last || null,
+    },
+  })))
+}))
+
+// One account in full: billing details (incl. Mollie ids for support), members
+// and a slightly richer set of counts.
+app.get('/api/admin/accounts/:id', requireSuperadmin, wrap(async (req, res) => {
+  const id = Number(req.params.id)
+  const a = await db('accounts').where({ id }).first()
+  if (!a) return res.status(404).json({ error: 'Account niet gevonden' })
+
+  const members = await db('memberships')
+    .join('users', 'users.id', 'memberships.user_id')
+    .where('memberships.account_id', id)
+    .orderBy('memberships.id')
+    .select('users.id as userId', 'users.email', 'users.name', 'memberships.role', 'memberships.created_at as joinedAt')
+
+  const [products, receipts, paidReceipts, inkoop, donations, lastReceipt] = await Promise.all([
+    db('products').where({ account_id: id }).count('* as n').first(),
+    db('receipts').where({ account_id: id }).count('* as n').first(),
+    db('receipts').where({ account_id: id, paid: true }).count('* as n').first(),
+    db('inkoop').where({ account_id: id }).count('* as n').first(),
+    db('donaties').where({ account_id: id }).sum('amount as amt').first(),
+    db('receipts').where({ account_id: id }).max('created_at as last').first(),
+  ])
+
+  res.json({
+    id: a.id,
+    name: a.name,
+    slug: a.slug || null,
+    status: a.status || 'active',
+    plan: a.plan || DEFAULT_PLAN,
+    billingStatus: a.billing_status || 'none',
+    planPending: a.plan_pending || null,
+    renewsAt: a.plan_renews_at || null,
+    billingFailures: a.billing_failures || 0,
+    createdAt: a.created_at || null,
+    mollie: {
+      customerId: a.mollie_customer_id || null,
+      subscriptionId: a.mollie_subscription_id || null,
+    },
+    members: members.map(m => ({ ...m, role: normRole(m.role) })),
+    metrics: {
+      products:     Number(products?.n || 0),
+      receipts:     Number(receipts?.n || 0),
+      paidReceipts: Number(paidReceipts?.n || 0),
+      inkoop:       Number(inkoop?.n || 0),
+      donations:    Number(donations?.amt || 0),
+      lastActivity: lastReceipt?.last || null,
+    },
+  })
+}))
+
+// Assign a plan to an account WITHOUT charging (complimentary grant / manual
+// override). Paid plans are marked billing_status='comp' so they are never
+// expired or auto-downgraded by the billing logic. Does not touch any existing
+// Mollie subscription — the dashboard surfaces that so the owner can decide.
+app.put('/api/admin/accounts/:id/plan', requireSuperadmin, wrap(async (req, res) => {
+  const id = Number(req.params.id)
+  const planId = String(req.body.plan || '')
+  if (!PLAN_IDS.includes(planId)) return res.status(400).json({ error: 'Onbekend abonnement' })
+  const a = await db('accounts').where({ id }).first()
+  if (!a) return res.status(404).json({ error: 'Account niet gevonden' })
+
+  await db('accounts').where({ id }).update({
+    plan: planId,
+    plan_pending: null,
+    billing_status: planIsPaid(planId) ? 'comp' : 'none',
+    plan_renews_at: null,
+    billing_failures: 0,
+  })
+  // Keep SumUp consistent with the new plan's capability.
+  if (!planHasCapability(planId, 'sumup')) {
+    const raw = await getRawSettings(id)
+    if (raw.sumupEnabled) await saveSettings(id, { ...raw, sumupEnabled: false })
+  }
+  const fresh = await db('accounts').where({ id }).first()
+  res.json({ ok: true, plan: fresh.plan, billingStatus: fresh.billing_status })
 }))
 
 // ─── Team management (admin) ─────────────────────────────────────────────────────

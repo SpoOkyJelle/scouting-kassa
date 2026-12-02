@@ -114,8 +114,9 @@ dev`; needs DATABASE_URL in .env matching POSTGRES_PASSWORD.
   for free) + helper `planIsPaid`. `src/mollie.js`: fetch wrapper (createCustomer, createFirstPayment,
   getPayment, createSubscription, cancelSubscription; `mollieConfigured`).
 - Migration `0005_billing.js`: adds to `accounts`: `mollie_customer_id`, `mollie_subscription_id`,
-  `plan_pending`, `mollie_first_payment_id`, `billing_status` (none|pending|active|past_due|canceled),
-  `plan_renews_at`. NOT YET RUN here (no Postgres up) — run `npm run migrate` on an env with the DB.
+  `plan_pending`, `mollie_first_payment_id`, `billing_status` (none|pending|active|past_due|canceled|comp),
+  `plan_renews_at`, `billing_failures` (int). NOT YET RUN here (no Postgres up) — run `npm run migrate` on
+  an env with the DB. The /admin dashboard also depends on these columns.
 - Flow: `POST /api/account/subscribe` (admin) creates/reuses a Mollie customer + a `sequenceType:first`
   payment → returns checkoutUrl; frontend redirects. On `paid` (via webhook OR return-sync) we create the
   recurring subscription and set plan active. `POST /webhooks/mollie` (public, urlencoded, acks 200 then
@@ -141,6 +142,23 @@ dev`; needs DATABASE_URL in .env matching POSTGRES_PASSWORD.
 - Frontend: PlanSelector paid button → subscribe+redirect; shows pending/past_due banners, renews-at, and a
   "Betaling herstellen" retry. App.jsx handles `?billing=return` → syncBilling + opens plan settings. i18n
   keys updated (plan_subscribe/plan_renews/plan_fix_payment/plan_status_*/plan_billing_note).
+
+**Platform admin dashboard (Tappy owner / super-admin).**
+- Auth: env `SUPERADMIN_EMAILS` (comma-separated, lowercased) — a password user whose email is listed is a
+  super-admin (PIN sessions never qualify). `isSuperadmin(userId)` + `requireSuperadmin` guard in server.js.
+  No migration/role change; whitelist is the single source. Added to .env.example + docker-compose app env.
+- Routes (all cross-account via raw `db`, NOT the scoped tenant layer): `GET /api/admin/whoami`
+  (unguarded, returns {superadmin} so the UI can gate), `GET /api/admin/accounts` (list + grouped metrics:
+  products/receipts/paidReceipts/members/donations/lastActivity), `GET /api/admin/accounts/:id` (detail:
+  billing fields incl. Mollie ids, members, richer counts), `PUT /api/admin/accounts/:id/plan` (assign a
+  plan WITHOUT charge → `billing_status='comp'` for paid, never expired/auto-downgraded; does NOT touch an
+  existing Mollie sub — UI warns if one is running).
+- Frontend: standalone page `src/components/AdminDashboard.jsx` at route `/admin` (added to main.jsx like
+  /display, /invite). Dutch-only (internal tool, not in i18n). Summary tiles + searchable accounts table +
+  right-hand detail drawer with plan-assign select, metrics, members. Gates: noauth→login link,
+  denied→"alleen platformbeheerders". api.js: adminWhoami/adminAccounts/adminAccount/adminSetPlan.
+- Suspend/delete accounts intentionally NOT built yet (needs login/middleware enforcement). Revenue sums
+  skipped (needs the promotion logic); shows receipt counts instead. Possible next steps.
 
 **Known gaps / next:**
 - `.env` password mismatch: `DATABASE_URL=...kassa:kassa...` but `POSTGRES_PASSWORD=change_me`, so

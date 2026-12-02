@@ -14,12 +14,14 @@ import KlantenschermDisplay from './components/KlantenschermDisplay'
 import AcceptInvite from './components/AcceptInvite'
 import LandingPage from './components/LandingPage'
 import ReservePage from './components/ReservePage'
+import AdminDashboard from './components/AdminDashboard'
 import './styles.css'
 
 const path = window.location.pathname
 const route = path === '/display' ? <KlantenschermDisplay />
             : path === '/invite'  ? <AcceptInvite />
             : path === '/reserve' ? <ReservePage />
+            : path === '/admin'   ? <AdminDashboard />
             : path === '/app'     ? <App />
             : <LandingPage />   // '/' and anything else → the public welcome page
 

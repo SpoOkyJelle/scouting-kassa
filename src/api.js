@@ -91,6 +91,12 @@ export const subscribePlan = (plan)  => req('/account/subscribe', { method: 'POS
 // Re-check the pending payment after returning from Mollie checkout.
 export const syncBilling   = ()      => req('/account/billing/sync', { method: 'POST' })
 
+// ─── Platform admin (Tappy owner / super-admin) ──────────────────────────────
+export const adminWhoami    = ()          => req('/admin/whoami')                 // { superadmin }
+export const adminAccounts  = ()          => req('/admin/accounts')               // [{ id, name, plan, metrics, … }]
+export const adminAccount   = (id)        => req(`/admin/accounts/${id}`)          // full detail
+export const adminSetPlan   = (id, plan)  => req(`/admin/accounts/${id}/plan`, { method: 'PUT', body: JSON.stringify({ plan }) })
+
 export const fetchAccounts = () => req('/auth/accounts')
 export async function switchAccount(accountId) {
   const r = await req('/auth/switch', { method: 'POST', body: JSON.stringify({ accountId }) })
