@@ -103,6 +103,41 @@ const accountView = (acc) => ({
   renewsAt: acc.plan_renews_at || null,
 })
 
+// After this many consecutive failed recurring charges, auto-downgrade to free.
+const BILLING_MAX_FAILURES = 3
+
+// Drop an account to the free plan: cancel any running Mollie subscription, clear
+// all billing state and turn off plan-gated features (SumUp). Shared by the
+// immediate downgrade, the lazy period-end expiry and the past_due auto-downgrade.
+async function downgradeToFree(accountId) {
+  const acc = await db('accounts').where({ id: accountId }).first()
+  if (!acc) return
+  if (MOLLIE_KEY && acc.mollie_subscription_id && acc.mollie_customer_id) {
+    try {
+      await cancelSubscription({
+        apiKey: MOLLIE_KEY, customerId: acc.mollie_customer_id, subscriptionId: acc.mollie_subscription_id,
+      })
+    } catch (err) { console.error('[mollie downgrade-cancel]', err.message) }
+  }
+  await db('accounts').where({ id: accountId }).update({
+    plan: 'free', plan_pending: null, mollie_subscription_id: null, mollie_first_payment_id: null,
+    billing_status: 'none', plan_renews_at: null, billing_failures: 0,
+  })
+  const raw = await getRawSettings(accountId)
+  if (raw.sumupEnabled) await saveSettings(accountId, { ...raw, sumupEnabled: false })
+}
+
+// Lazily expire a cancelled-but-still-running plan once its paid period is over.
+// Returns the up-to-date account row (re-read when it changed). Called wherever
+// the plan or its capabilities are resolved, so no scheduler is needed.
+async function resolveAccountBilling(acc) {
+  if (acc?.billing_status === 'canceled' && acc.plan_renews_at && new Date(acc.plan_renews_at) <= new Date()) {
+    await downgradeToFree(acc.id)
+    return db('accounts').where({ id: acc.id }).first()
+  }
+  return acc
+}
+
 // Act on a Mollie payment, by id — shared by the webhook and the return-sync.
 // First payments establish the mandate and start the recurring subscription;
 // recurring payments only keep billing_status in step. Safe to call repeatedly.
@@ -116,32 +151,52 @@ async function processMolliePayment(paymentId) {
 
   if (pay.sequenceType === 'first') {
     if (pay.status === 'paid') {
+      // Idempotency: only act while a plan change is actually pending. A repeat
+      // webhook for the same payment finds plan_pending already cleared and exits,
+      // so the subscription is created exactly once.
+      if (!acc.plan_pending) return
       const planId = pay.metadata?.plan || acc.plan_pending
       const plan = getPlan(planId)
-      // Only start a subscription once (guard against duplicate webhook calls).
-      if (plan?.billing && !acc.mollie_subscription_id) {
-        const sub = await createSubscription({
-          apiKey: MOLLIE_KEY,
-          customerId: pay.customerId || acc.mollie_customer_id,
-          amount: plan.billing.amount,
-          interval: plan.billing.interval,
-          description: `Tappy POS ${plan.name.nl} — account ${accountId}`,
-          webhookUrl: mollieWebhookUrl(),
-          metadata: { accountId: String(accountId), plan: planId, kind: 'subscription' },
-        })
-        await db('accounts').where({ id: accountId }).update({
-          plan: planId,
-          plan_pending: null,
-          mollie_first_payment_id: null,
-          billing_status: 'active',
-          mollie_subscription_id: sub.id,
-          plan_renews_at: sub.nextPaymentDate || null,
-        })
+      if (!plan?.billing) {
+        await db('accounts').where({ id: accountId }).update({ plan_pending: null, mollie_first_payment_id: null })
+        return
       }
-    } else if (['failed', 'expired', 'canceled'].includes(pay.status)) {
-      // The mandate payment did not go through — drop the pending plan.
+      const sub = await createSubscription({
+        apiKey: MOLLIE_KEY,
+        customerId: pay.customerId || acc.mollie_customer_id,
+        amount: plan.billing.amount,
+        interval: plan.billing.interval,
+        description: `Tappy POS ${plan.name.nl} — account ${accountId}`,
+        webhookUrl: mollieWebhookUrl(),
+        metadata: { accountId: String(accountId), plan: planId, kind: 'subscription' },
+      })
+      // Switching from an existing paid plan: cancel the old subscription now that
+      // the new one is in place, so the account is never charged for two plans.
+      if (acc.mollie_subscription_id && acc.mollie_customer_id) {
+        try {
+          await cancelSubscription({
+            apiKey: MOLLIE_KEY,
+            customerId: acc.mollie_customer_id,
+            subscriptionId: acc.mollie_subscription_id,
+          })
+        } catch (err) { console.error('[mollie switch-cancel]', err.message) }
+      }
       await db('accounts').where({ id: accountId }).update({
-        plan_pending: null, mollie_first_payment_id: null, billing_status: 'none',
+        plan: planId,
+        plan_pending: null,
+        mollie_first_payment_id: null,
+        billing_status: 'active',
+        mollie_subscription_id: sub.id,
+        plan_renews_at: sub.nextPaymentDate || null,
+      })
+    } else if (['failed', 'expired', 'canceled'].includes(pay.status)) {
+      // The mandate payment did not go through — drop the pending plan. If the
+      // account already had a running subscription (a switch that failed), keep it
+      // active; otherwise there is no billing at all.
+      await db('accounts').where({ id: accountId }).update({
+        plan_pending: null,
+        mollie_first_payment_id: null,
+        billing_status: acc.mollie_subscription_id ? 'active' : 'none',
       })
     }
     return
@@ -149,9 +204,16 @@ async function processMolliePayment(paymentId) {
 
   // Recurring (or subsequent) payment: reflect success/failure on the account.
   if (pay.status === 'paid') {
-    await db('accounts').where({ id: accountId }).update({ billing_status: 'active' })
+    // A charge went through — back to active and reset the failure counter.
+    await db('accounts').where({ id: accountId }).update({ billing_status: 'active', billing_failures: 0 })
   } else if (['failed', 'expired'].includes(pay.status)) {
-    await db('accounts').where({ id: accountId }).update({ billing_status: 'past_due' })
+    const failures = (acc.billing_failures || 0) + 1
+    if (failures >= BILLING_MAX_FAILURES) {
+      // Too many failed charges in a row — stop the subscription and drop to free.
+      await downgradeToFree(accountId)
+    } else {
+      await db('accounts').where({ id: accountId }).update({ billing_status: 'past_due', billing_failures: failures })
+    }
   }
 }
 
@@ -219,6 +281,16 @@ const SETTING_DEFAULTS = {
   // on the confirmation screen. Empty strings are simply hidden.
   reservationTexts: { intro: '', info: '', confirmation: '' },
 }
+
+// Neutral starter categories seeded into a brand-new account's settings at
+// registration, so a fresh tenant does not inherit the legacy demo categories
+// from SETTING_DEFAULTS (which exist only to keep the original account working).
+// The 'overig' id is kept because products default to it.
+const STARTER_CATEGORIES = [
+  { id: 'eten',    label: 'Eten',    icon: 'Utensils', color: '#C77A1A' },
+  { id: 'drinken', label: 'Drinken', icon: 'Coffee',   color: '#3C7A86' },
+  { id: 'overig',  label: 'Overig',  icon: 'Tag',      color: '#8A8374' },
+]
 
 // Raw stored settings (no defaults merged) — use when persisting a delta.
 async function getRawSettings(accountId) {
@@ -562,6 +634,8 @@ app.post('/api/auth/register', authLimiter, wrap(async (req, res) => {
     const [user] = await trx('users')
       .insert({ email: lower, password_hash: bcrypt.hashSync(password, 10), name: name || null }).returning('*')
     await trx('memberships').insert({ user_id: user.id, account_id: account.id, role: 'owner' })
+    // Seed neutral starter categories so the account doesn't show demo defaults.
+    await trx('settings').insert({ account_id: account.id, data: JSON.stringify({ categories: STARTER_CATEGORIES }) })
     return { account, user }
   })
 
@@ -661,7 +735,8 @@ function requireAdmin(req, res, next) {
 
 // Resolve the account's current plan, then check whether it unlocks a capability.
 async function accountHasCapability(accountId, cap) {
-  const acc = await db('accounts').where({ id: accountId }).first()
+  let acc = await db('accounts').where({ id: accountId }).first()
+  acc = await resolveAccountBilling(acc)   // lazily expire a lapsed cancelled plan
   return planHasCapability(acc?.plan || DEFAULT_PLAN, cap)
 }
 
@@ -732,8 +807,9 @@ app.post('/api/auth/switch', wrap(async (req, res) => {
 
 // ─── Current account + plan ──────────────────────────────────────────────────────
 app.get('/api/account', wrap(async (req, res) => {
-  const acc = await db('accounts').where({ id: req.accountId }).first()
+  let acc = await db('accounts').where({ id: req.accountId }).first()
   if (!acc) return res.status(404).json({ error: 'Account niet gevonden' })
+  acc = await resolveAccountBilling(acc)   // lazily expire a lapsed cancelled plan
   res.json(accountView(acc))
 }))
 
@@ -747,10 +823,10 @@ app.put('/api/account', requireAdmin, wrap(async (req, res) => {
   res.json(accountView(acc))
 }))
 
-// Change the plan directly. Used for the free plan (which also CANCELS any running
-// paid subscription) and, when Mollie is not configured, as a no-payment fallback
-// for every plan (old behaviour, keeps dev/tests working). A paid plan while Mollie
-// IS configured must go through /subscribe instead, so it gets charged.
+// Change the plan directly. Handles the free plan (downgrade) and, when Mollie is
+// not configured, acts as a no-payment fallback for every plan (old behaviour, so
+// dev/tests keep working). A paid plan while Mollie IS configured must go through
+// /subscribe instead, so it gets charged.
 app.put('/api/account/plan', requireAdmin, wrap(async (req, res) => {
   const planId = String(req.body.plan || '')
   if (!PLAN_IDS.includes(planId)) return res.status(400).json({ error: 'Onbekend abonnement' })
@@ -759,28 +835,33 @@ app.put('/api/account/plan', requireAdmin, wrap(async (req, res) => {
   }
 
   const acc = await db('accounts').where({ id: req.accountId }).first()
-  const patch = { plan: planId, plan_pending: null }
 
   if (!planIsPaid(planId)) {
-    // Downgrade to free: cancel the running Mollie subscription if there is one.
-    if (MOLLIE_KEY && acc?.mollie_subscription_id && acc?.mollie_customer_id) {
+    // Downgrade to free. When a paid subscription is running and the period is not
+    // over, stop future charges but KEEP the plan until plan_renews_at (then it is
+    // lazily expired by resolveAccountBilling). Otherwise end it immediately.
+    const periodLeft = acc?.plan_renews_at && new Date(acc.plan_renews_at) > new Date()
+    const running = ['active', 'past_due'].includes(acc?.billing_status)
+    if (MOLLIE_KEY && acc?.mollie_subscription_id && acc?.mollie_customer_id && periodLeft && running) {
       try {
         await cancelSubscription({
-          apiKey: MOLLIE_KEY,
-          customerId: acc.mollie_customer_id,
-          subscriptionId: acc.mollie_subscription_id,
+          apiKey: MOLLIE_KEY, customerId: acc.mollie_customer_id, subscriptionId: acc.mollie_subscription_id,
         })
       } catch (err) { console.error('[mollie cancel]', err.message) }
+      // Keep plan + plan_renews_at; mark cancelled so features last the period out.
+      await db('accounts').where({ id: req.accountId }).update({
+        plan_pending: null, mollie_subscription_id: null, mollie_first_payment_id: null, billing_status: 'canceled',
+      })
+    } else {
+      await downgradeToFree(req.accountId)
     }
-    patch.mollie_subscription_id = null
-    patch.mollie_first_payment_id = null
-    patch.billing_status = 'none'
-    patch.plan_renews_at = null
+    const fresh = await db('accounts').where({ id: req.accountId }).first()
+    return res.json(accountView(fresh))
   }
 
-  await db('accounts').where({ id: req.accountId }).update(patch)
-  // Downgrade: zet SumUp uit als het nieuwe plan pinbetalingen niet meer toestaat,
-  // zodat er geen verouderde "aan"-staat blijft hangen.
+  // Dev fallback (no Mollie key): just record the paid plan choice, and turn off
+  // SumUp if the new plan doesn't allow it.
+  await db('accounts').where({ id: req.accountId }).update({ plan: planId, plan_pending: null })
   if (!planHasCapability(planId, 'sumup')) {
     const raw = await getRawSettings(req.accountId)
     if (raw.sumupEnabled) await saveSettings(req.accountId, { ...raw, sumupEnabled: false })
@@ -816,6 +897,47 @@ app.post('/api/account/subscribe', requireAdmin, wrap(async (req, res) => {
     const c = await createCustomer({ apiKey: MOLLIE_KEY, name: acc.name, email })
     customerId = c.id
     await db('accounts').where({ id: acc.id }).update({ mollie_customer_id: customerId })
+  }
+
+  // Switching between paid plans: the customer already has a mandate from the
+  // running subscription, so we can switch in place — no new checkout, no second
+  // charge now. Create the new subscription first, then cancel the old one; if
+  // Mollie rejects it (e.g. no usable mandate after failed payments) we fall back
+  // to a fresh checkout below, leaving the old subscription untouched.
+  if (acc.mollie_subscription_id) {
+    try {
+      const sub = await createSubscription({
+        apiKey: MOLLIE_KEY,
+        customerId,
+        amount: plan.billing.amount,
+        interval: plan.billing.interval,
+        description: `Tappy POS ${plan.name.nl} — account ${acc.id}`,
+        webhookUrl: mollieWebhookUrl(req),
+        metadata: { accountId: String(acc.id), plan: planId, kind: 'subscription' },
+      })
+      try {
+        await cancelSubscription({
+          apiKey: MOLLIE_KEY, customerId, subscriptionId: acc.mollie_subscription_id,
+        })
+      } catch (err) { console.error('[mollie switch-cancel]', err.message) }
+      await db('accounts').where({ id: acc.id }).update({
+        plan: planId,
+        plan_pending: null,
+        mollie_first_payment_id: null,
+        billing_status: 'active',
+        mollie_subscription_id: sub.id,
+        plan_renews_at: sub.nextPaymentDate || null,
+      })
+      if (!planHasCapability(planId, 'sumup')) {
+        const raw = await getRawSettings(acc.id)
+        if (raw.sumupEnabled) await saveSettings(acc.id, { ...raw, sumupEnabled: false })
+      }
+      const fresh = await db('accounts').where({ id: acc.id }).first()
+      return res.json({ switched: true, account: accountView(fresh) })
+    } catch (err) {
+      console.error('[mollie switch]', err.message)
+      // fall through to a fresh first-payment checkout
+    }
   }
 
   const origin = appOrigin(req)

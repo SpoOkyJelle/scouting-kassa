@@ -11,7 +11,12 @@
 //                             app can re-check it when the customer returns from
 //                             checkout even if the webhook has not fired yet.
 //   billing_status          — none | pending | active | past_due | canceled.
-//   plan_renews_at          — end of the current paid period (informational).
+//                             'canceled' = cancelled but still running until
+//                             plan_renews_at (then lazily downgraded to free).
+//   plan_renews_at          — end of the current paid period; also the expiry
+//                             date for a 'canceled' plan.
+//   billing_failures        — consecutive failed recurring charges; at the
+//                             threshold the plan is auto-downgraded to free.
 
 export async function up(knex) {
   await knex.schema.alterTable('accounts', (t) => {
@@ -21,6 +26,7 @@ export async function up(knex) {
     t.text('mollie_first_payment_id')
     t.text('billing_status').notNullable().defaultTo('none')
     t.timestamp('plan_renews_at', { useTz: true })
+    t.integer('billing_failures').notNullable().defaultTo(0)
   })
 }
 
@@ -32,5 +38,6 @@ export async function down(knex) {
     t.dropColumn('mollie_first_payment_id')
     t.dropColumn('billing_status')
     t.dropColumn('plan_renews_at')
+    t.dropColumn('billing_failures')
   })
 }

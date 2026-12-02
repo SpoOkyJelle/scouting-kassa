@@ -18,9 +18,16 @@ export default function PlanSelector({ account, onChange }) {
     setBusy(id)
     try {
       if (getPlan(id).billing) {
-        // Paid plan: start a Mollie checkout and send the user there to pay.
-        const { checkoutUrl } = await subscribePlan(id)
-        if (checkoutUrl) { window.location.assign(checkoutUrl); return }
+        // Paid plan: either an in-place switch (existing mandate) or a Mollie
+        // checkout the user is sent to.
+        const res = await subscribePlan(id)
+        if (res.switched) {
+          onChange?.(res.account)
+          showToast(t('plan_changed'))
+          setBusy(null)
+          return
+        }
+        if (res.checkoutUrl) { window.location.assign(res.checkoutUrl); return }
         throw new Error(t('toast_no_access'))
       }
       // Free plan: applied directly (also cancels any running subscription).
@@ -47,6 +54,11 @@ export default function PlanSelector({ account, onChange }) {
       {billingState === 'past_due' && (
         <div style={{ fontSize: '0.74rem', background: '#fdecec', border: '1px solid #f3b4b4', borderRadius: 10, padding: '9px 11px', marginBottom: '0.8rem', color: '#8a2020' }}>
           {t('plan_status_past_due')}
+        </div>
+      )}
+      {billingState === 'canceled' && account?.renewsAt && (
+        <div style={{ fontSize: '0.74rem', background: 'var(--s50)', border: '1px solid var(--border)', borderRadius: 10, padding: '9px 11px', marginBottom: '0.8rem', color: 'var(--s700)' }}>
+          {t('plan_status_canceled')} {new Date(account.renewsAt).toLocaleDateString(lang === 'nl' ? 'nl-NL' : 'en-GB')}
         </div>
       )}
 
@@ -88,6 +100,11 @@ export default function PlanSelector({ account, onChange }) {
                   {p.billing && billingState === 'active' && account?.renewsAt && (
                     <div style={{ fontSize: '0.68rem', color: 'var(--muted)', marginTop: 6, textAlign: 'center' }}>
                       {t('plan_renews')} {new Date(account.renewsAt).toLocaleDateString(lang === 'nl' ? 'nl-NL' : 'en-GB')}
+                    </div>
+                  )}
+                  {p.billing && billingState === 'canceled' && account?.renewsAt && (
+                    <div style={{ fontSize: '0.68rem', color: 'var(--muted)', marginTop: 6, textAlign: 'center' }}>
+                      {t('plan_ends')} {new Date(account.renewsAt).toLocaleDateString(lang === 'nl' ? 'nl-NL' : 'en-GB')}
                     </div>
                   )}
                   {p.billing && billingState === 'past_due' && (

@@ -122,6 +122,19 @@ dev`; needs DATABASE_URL in .env matching POSTGRES_PASSWORD.
   `processMolliePayment`). `POST /api/account/billing/sync` re-checks the pending payment on return (so it
   works even when Mollie can't reach a localhost webhook). `PUT /api/account/plan` now only does free
   (which CANCELS the sub) + a no-Mollie-key dev fallback; paid plans while configured must use /subscribe.
+- Paid↔paid plan switch (fixed): `/subscribe` tries an in-place switch on the existing mandate (create new
+  sub → cancel old, no new checkout) and only falls back to a first-payment checkout if that fails;
+  `processMolliePayment` uses `plan_pending` as the idempotency key and cancels the old sub before swapping,
+  so no account is ever charged for two plans. A failed switch keeps the old sub active.
+- Downgrade to free = keep-until-period-end (decided): `PUT /api/account/plan` to free cancels the Mollie
+  sub (stops charges) but keeps `plan` + `plan_renews_at` with `billing_status='canceled'`; `resolveAccountBilling(acc)`
+  lazily flips it to free once `plan_renews_at` passes (called in GET /api/account + accountHasCapability, so
+  no scheduler). `downgradeToFree(accountId)` is the shared teardown (cancel sub, clear state, disable SumUp).
+- past_due auto-downgrade (decided): migration 0005 adds `billing_failures` (int). A failed recurring charge
+  increments it and sets `past_due`; at `BILLING_MAX_FAILURES` (3) it calls `downgradeToFree`. A paid charge
+  resets the counter to 0. Frontend shows pending/past_due/canceled banners + "Loopt af op"/"Volgende incasso op".
+- New-account starter categories: `STARTER_CATEGORIES` (eten/drinken/overig) seeded into the settings row at
+  register, so fresh tenants don't inherit the legacy demo categories (account 1 still relies on SETTING_DEFAULTS).
 - Graceful degrade: no `MOLLIE_API_KEY` → paid plans fall back to old "just record" behaviour, so dev/tests
   still pass (verified: vitest 7/7, vite build OK). Env: `MOLLIE_API_KEY` + `APP_URL` added to .env.example
   and docker-compose app env. Use a `test_` key in dev, `live_` in prod.
@@ -134,8 +147,10 @@ dev`; needs DATABASE_URL in .env matching POSTGRES_PASSWORD.
   host `npm run migrate`/`npm run dev` need the URL fixed to `kassa:change_me@localhost:5432`.
   (Worked around with inline DATABASE_URL for the migration.)
 - Capability gating is live (inkoop/sumup/reservations etc.); billing now charges for paid plans (above).
-- `SETTING_DEFAULTS` still holds pannenkoeken org's payment/categories; genericize later (account 1
-  relies on them since its stored settings are `{}`).
+- New accounts are now seeded with neutral `STARTER_CATEGORIES` (eten/drinken/overig) in their settings
+  row at register, so fresh tenants don't show demo categories. `SETTING_DEFAULTS` still holds the legacy
+  pannenkoeken categories because account 1 relies on them (stored settings `{}`); to retire the legacy
+  default, first write account 1's categories into its own settings row, else its products lose grouping.
 - authLimiter budget is shared across register+login+accept per IP; split if a busy till hits it.
 - Local Caddy only under the `prod` compose profile; locally the app is on 127.0.0.1:3001.
 **Next — Fase 4 remainder:** tenant routing (subdomain-per-tenant w/ wildcard DNS+cert vs keep
