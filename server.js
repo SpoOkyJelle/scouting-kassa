@@ -6,8 +6,12 @@ import { randomUUID } from 'crypto'
 import bcrypt from 'bcryptjs'
 import { computePromotions } from './src/promotions.js'
 import { sendInviteEmail, mailerConfigured } from './src/mailer.js'
-import { PLAN_IDS, DEFAULT_PLAN, planHasCapability } from './src/plans.js'
+import { PLAN_IDS, DEFAULT_PLAN, planHasCapability, planIsPaid, getPlan } from './src/plans.js'
 import { createReaderCheckout, getReaderCheckout } from './src/sumup.js'
+import {
+  createCustomer, createFirstPayment, getPayment,
+  createSubscription, cancelSubscription,
+} from './src/mollie.js'
 import { db, scoped } from './db/index.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -68,6 +72,88 @@ async function verifyTurnstile(token, ip) {
 
 // Wrap async route handlers so rejections reach the error middleware.
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next)
+
+// ─── Billing (Mollie recurring subscriptions) ──────────────────────────────────
+// When no API key is set, billing is inert: paid plans fall back to "just record
+// the choice" (as before), so local dev and tests need no Mollie account.
+const MOLLIE_KEY = process.env.MOLLIE_API_KEY || ''
+
+// Public origin of the app, used for redirect + webhook URLs. Prefers APP_URL.
+function appOrigin(req) {
+  if (process.env.APP_URL) return process.env.APP_URL
+  if (req) return `${req.headers['x-forwarded-proto'] || req.protocol}://${req.get('host')}`
+  return 'http://localhost:3001'
+}
+
+// Webhook URL Mollie calls on every payment. Mollie can't reach localhost, so we
+// omit it there and rely on the return-sync instead; in production APP_URL is set.
+function mollieWebhookUrl(req) {
+  const origin = appOrigin(req)
+  if (/localhost|127\.0\.0\.1/.test(origin)) return null
+  return `${origin}/webhooks/mollie`
+}
+
+// The account shape the frontend consumes (plan + billing state).
+const accountView = (acc) => ({
+  id: acc.id,
+  name: acc.name,
+  plan: acc.plan || DEFAULT_PLAN,
+  billingStatus: acc.billing_status || 'none',
+  planPending: acc.plan_pending || null,
+  renewsAt: acc.plan_renews_at || null,
+})
+
+// Act on a Mollie payment, by id — shared by the webhook and the return-sync.
+// First payments establish the mandate and start the recurring subscription;
+// recurring payments only keep billing_status in step. Safe to call repeatedly.
+async function processMolliePayment(paymentId) {
+  if (!MOLLIE_KEY || !paymentId) return
+  const pay = await getPayment({ apiKey: MOLLIE_KEY, paymentId })
+  const accountId = Number(pay.metadata?.accountId)
+  if (!accountId) return
+  const acc = await db('accounts').where({ id: accountId }).first()
+  if (!acc) return
+
+  if (pay.sequenceType === 'first') {
+    if (pay.status === 'paid') {
+      const planId = pay.metadata?.plan || acc.plan_pending
+      const plan = getPlan(planId)
+      // Only start a subscription once (guard against duplicate webhook calls).
+      if (plan?.billing && !acc.mollie_subscription_id) {
+        const sub = await createSubscription({
+          apiKey: MOLLIE_KEY,
+          customerId: pay.customerId || acc.mollie_customer_id,
+          amount: plan.billing.amount,
+          interval: plan.billing.interval,
+          description: `Tappy POS ${plan.name.nl} — account ${accountId}`,
+          webhookUrl: mollieWebhookUrl(),
+          metadata: { accountId: String(accountId), plan: planId, kind: 'subscription' },
+        })
+        await db('accounts').where({ id: accountId }).update({
+          plan: planId,
+          plan_pending: null,
+          mollie_first_payment_id: null,
+          billing_status: 'active',
+          mollie_subscription_id: sub.id,
+          plan_renews_at: sub.nextPaymentDate || null,
+        })
+      }
+    } else if (['failed', 'expired', 'canceled'].includes(pay.status)) {
+      // The mandate payment did not go through — drop the pending plan.
+      await db('accounts').where({ id: accountId }).update({
+        plan_pending: null, mollie_first_payment_id: null, billing_status: 'none',
+      })
+    }
+    return
+  }
+
+  // Recurring (or subsequent) payment: reflect success/failure on the account.
+  if (pay.status === 'paid') {
+    await db('accounts').where({ id: accountId }).update({ billing_status: 'active' })
+  } else if (['failed', 'expired'].includes(pay.status)) {
+    await db('accounts').where({ id: accountId }).update({ billing_status: 'past_due' })
+  }
+}
 
 // ─── Sessions (persisted to the DB, cached in memory) ──────────────────────────
 // Survive restarts. In-memory cache avoids a DB hit on every request; the DB row
@@ -338,6 +424,19 @@ app.get('/display-data', wrap(async (req, res) => {
   const accountId = await accountForDisplayToken(req.query.token)
   if (!accountId) return res.status(404).json({ error: 'Onbekende display' })
   res.json(await getDisplayPayload(accountId))
+}))
+
+// ─── Mollie webhook (public; Mollie POSTs application/x-www-form-urlencoded) ─────
+// Mollie sends only an id and expects a 200 quickly; we ack first, then fetch the
+// payment's real status from Mollie and act on it. Its own urlencoded parser runs
+// here because the global express.json() ignores non-JSON bodies.
+app.post('/webhooks/mollie', express.urlencoded({ extended: false }), wrap(async (req, res) => {
+  const id = String(req.body?.id || '')
+  res.status(200).end()
+  if (id.startsWith('tr_')) {
+    try { await processMolliePayment(id) }
+    catch (err) { console.error('[mollie webhook]', err.message) }
+  }
 }))
 
 // ─── Public reservation page (no auth; account via ?token=; gated by plan) ───────
@@ -635,7 +734,7 @@ app.post('/api/auth/switch', wrap(async (req, res) => {
 app.get('/api/account', wrap(async (req, res) => {
   const acc = await db('accounts').where({ id: req.accountId }).first()
   if (!acc) return res.status(404).json({ error: 'Account niet gevonden' })
-  res.json({ id: acc.id, name: acc.name, plan: acc.plan || DEFAULT_PLAN })
+  res.json(accountView(acc))
 }))
 
 // Rename the account (organisation/company name). Shown in the app header and on
@@ -645,22 +744,111 @@ app.put('/api/account', requireAdmin, wrap(async (req, res) => {
   if (!name) return res.status(400).json({ error: 'Naam is verplicht' })
   await db('accounts').where({ id: req.accountId }).update({ name: name.slice(0, 80) })
   const acc = await db('accounts').where({ id: req.accountId }).first()
-  res.json({ id: acc.id, name: acc.name, plan: acc.plan || DEFAULT_PLAN })
+  res.json(accountView(acc))
 }))
 
-// Change the plan (no payment yet — just records the choice).
+// Change the plan directly. Used for the free plan (which also CANCELS any running
+// paid subscription) and, when Mollie is not configured, as a no-payment fallback
+// for every plan (old behaviour, keeps dev/tests working). A paid plan while Mollie
+// IS configured must go through /subscribe instead, so it gets charged.
 app.put('/api/account/plan', requireAdmin, wrap(async (req, res) => {
-  const plan = String(req.body.plan || '')
-  if (!PLAN_IDS.includes(plan)) return res.status(400).json({ error: 'Onbekend abonnement' })
-  await db('accounts').where({ id: req.accountId }).update({ plan })
+  const planId = String(req.body.plan || '')
+  if (!PLAN_IDS.includes(planId)) return res.status(400).json({ error: 'Onbekend abonnement' })
+  if (planIsPaid(planId) && MOLLIE_KEY) {
+    return res.status(400).json({ error: 'Start een betaald abonnement via een betaling' })
+  }
+
+  const acc = await db('accounts').where({ id: req.accountId }).first()
+  const patch = { plan: planId, plan_pending: null }
+
+  if (!planIsPaid(planId)) {
+    // Downgrade to free: cancel the running Mollie subscription if there is one.
+    if (MOLLIE_KEY && acc?.mollie_subscription_id && acc?.mollie_customer_id) {
+      try {
+        await cancelSubscription({
+          apiKey: MOLLIE_KEY,
+          customerId: acc.mollie_customer_id,
+          subscriptionId: acc.mollie_subscription_id,
+        })
+      } catch (err) { console.error('[mollie cancel]', err.message) }
+    }
+    patch.mollie_subscription_id = null
+    patch.mollie_first_payment_id = null
+    patch.billing_status = 'none'
+    patch.plan_renews_at = null
+  }
+
+  await db('accounts').where({ id: req.accountId }).update(patch)
   // Downgrade: zet SumUp uit als het nieuwe plan pinbetalingen niet meer toestaat,
   // zodat er geen verouderde "aan"-staat blijft hangen.
-  if (!planHasCapability(plan, 'sumup')) {
+  if (!planHasCapability(planId, 'sumup')) {
     const raw = await getRawSettings(req.accountId)
     if (raw.sumupEnabled) await saveSettings(req.accountId, { ...raw, sumupEnabled: false })
   }
+  const fresh = await db('accounts').where({ id: req.accountId }).first()
+  res.json(accountView(fresh))
+}))
+
+// Start a paid subscription: create/reuse the Mollie customer, kick off a first
+// (mandate) payment and return its checkout URL. The plan only becomes active once
+// that payment is confirmed — via the webhook, or the return-sync below.
+app.post('/api/account/subscribe', requireAdmin, wrap(async (req, res) => {
+  const planId = String(req.body.plan || '')
+  if (!PLAN_IDS.includes(planId)) return res.status(400).json({ error: 'Onbekend abonnement' })
+  const plan = getPlan(planId)
+  if (!plan.billing) return res.status(400).json({ error: 'Dit abonnement is gratis' })
+  if (!MOLLIE_KEY) return res.status(503).json({ error: 'Betalingen zijn niet geconfigureerd' })
+
   const acc = await db('accounts').where({ id: req.accountId }).first()
-  res.json({ id: acc.id, name: acc.name, plan: acc.plan })
+  if (!acc) return res.status(404).json({ error: 'Account niet gevonden' })
+  if (acc.plan === planId && acc.billing_status === 'active') {
+    return res.status(400).json({ error: 'Je hebt dit abonnement al' })
+  }
+
+  // Reuse the account's Mollie customer, or create one (best-effort email).
+  let customerId = acc.mollie_customer_id
+  if (!customerId) {
+    let email = null
+    if (req.userId) {
+      const u = await db('users').where({ id: req.userId }).first()
+      email = u?.email || null
+    }
+    const c = await createCustomer({ apiKey: MOLLIE_KEY, name: acc.name, email })
+    customerId = c.id
+    await db('accounts').where({ id: acc.id }).update({ mollie_customer_id: customerId })
+  }
+
+  const origin = appOrigin(req)
+  const pay = await createFirstPayment({
+    apiKey: MOLLIE_KEY,
+    customerId,
+    amount: plan.billing.amount,
+    description: `Tappy POS ${plan.name.nl} — account ${acc.id}`,
+    redirectUrl: `${origin}/?billing=return`,
+    webhookUrl: mollieWebhookUrl(req),
+    metadata: { accountId: String(acc.id), plan: planId, kind: 'first' },
+  })
+
+  await db('accounts').where({ id: acc.id }).update({
+    plan_pending: planId,
+    mollie_first_payment_id: pay.id,
+    billing_status: 'pending',
+  })
+
+  res.json({ checkoutUrl: pay.checkoutUrl, paymentId: pay.id })
+}))
+
+// Return-sync: after the customer comes back from Mollie, re-check the pending
+// first payment immediately (so the plan activates without waiting for the
+// webhook, and even when the webhook can't reach us, e.g. local dev).
+app.post('/api/account/billing/sync', requireAdmin, wrap(async (req, res) => {
+  const acc = await db('accounts').where({ id: req.accountId }).first()
+  if (MOLLIE_KEY && acc?.mollie_first_payment_id && acc?.billing_status === 'pending') {
+    try { await processMolliePayment(acc.mollie_first_payment_id) }
+    catch (err) { console.error('[mollie sync]', err.message) }
+  }
+  const fresh = await db('accounts').where({ id: req.accountId }).first()
+  res.json(accountView(fresh))
 }))
 
 // ─── Team management (admin) ─────────────────────────────────────────────────────

@@ -86,6 +86,10 @@ export const changeMemberRole  = (userId, role) => req(`/team/member/${userId}`,
 export const fetchAccount  = ()      => req('/account')               // { id, name, plan }
 export const updateAccountName = (name) => req('/account', { method: 'PUT', body: JSON.stringify({ name }) })
 export const updatePlan    = (plan)  => req('/account/plan', { method: 'PUT', body: JSON.stringify({ plan }) })
+// Start a paid subscription → { checkoutUrl, paymentId }; redirect the user there.
+export const subscribePlan = (plan)  => req('/account/subscribe', { method: 'POST', body: JSON.stringify({ plan }) })
+// Re-check the pending payment after returning from Mollie checkout.
+export const syncBilling   = ()      => req('/account/billing/sync', { method: 'POST' })
 
 export const fetchAccounts = () => req('/auth/accounts')
 export async function switchAccount(accountId) {

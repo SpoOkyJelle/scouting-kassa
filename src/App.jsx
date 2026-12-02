@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { FileText, PlusCircle, Package, BarChart2, LogOut, WifiOff, QrCode, ShoppingCart, Heart, Monitor, Copy, Check, ExternalLink, X, CalendarClock } from 'lucide-react'
 import { translations } from './i18n'
-import { logout as apiLogout, fetchSettings, fetchDisplayToken, fetchAccounts, switchAccount, fetchAccount } from './api'
+import { logout as apiLogout, fetchSettings, fetchDisplayToken, fetchAccounts, switchAccount, fetchAccount, syncBilling } from './api'
 import { getPlan } from './plans'
 import { LangContext } from './LangContext'
 import { SettingsContext } from './SettingsContext'
@@ -124,6 +124,20 @@ export default function App() {
       setAccounts([]); setAccount(null)
     }
   }, [token])
+
+  // Returning from Mollie checkout (?billing=return): re-check the pending
+  // payment, refresh the account, open the plan settings and clean the URL.
+  useEffect(() => {
+    if (!token) return
+    const params = new URLSearchParams(window.location.search)
+    if (params.get('billing') !== 'return') return
+    syncBilling().then(setAccount).catch(() => {})
+    setSettingsTab('account')
+    navigateTo('settings')
+    params.delete('billing')
+    const qs = params.toString()
+    window.history.replaceState({}, '', window.location.pathname + (qs ? `?${qs}` : ''))
+  }, [token]) // eslint-disable-line react-hooks/exhaustive-deps
 
   async function handleSwitchAccount(id) {
     const current = accounts.find(a => a.current)

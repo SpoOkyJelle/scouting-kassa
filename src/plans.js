@@ -9,6 +9,11 @@
 const PRO_CAPS      = ['inkoop', 'donaties', 'stats-export', 'email-invites', 'team-10', 'reservations']
 const BUSINESS_CAPS = [...PRO_CAPS, 'sumup', 'multi-till', 'team-unlimited']
 
+// `billing` drives the real Mollie subscription for paid plans: `amount` is the
+// recurring charge (string, euros, 2 decimals — Mollie's format) and `interval`
+// is a Mollie interval string ("1 month"). Free has no billing (null): choosing
+// it cancels any running subscription. Keep `amount` in step with `price` above.
+
 export const PLANS = [
   {
     id: 'free',
@@ -16,6 +21,7 @@ export const PLANS = [
     price:   { nl: '€0',       en: '€0' },
     period:  { nl: 'altijd gratis', en: 'free forever' },
     tagline: { nl: 'Om te starten en voor kleine acties.', en: 'To get started and for small events.' },
+    billing: null,
     capabilities: [],
     features: {
       nl: ['1 kassa', 'Onbeperkt bonnen', 'Klantenscherm', 'Categorieën & acties', '1 teamlid'],
@@ -29,6 +35,7 @@ export const PLANS = [
     period:  { nl: 'per maand', en: 'per month' },
     tagline: { nl: 'Voor verenigingen die vaker verkopen.', en: 'For clubs that sell regularly.' },
     highlight: true,
+    billing: { amount: '12.00', interval: '1 month' },
     capabilities: PRO_CAPS,
     features: {
       nl: ['Alles uit Gratis', 'Online reserveringspagina', 'Inkoop & donaties', 'Tot 10 teamleden', 'Statistieken & export', 'E-mailuitnodigingen'],
@@ -41,6 +48,7 @@ export const PLANS = [
     price:   { nl: '€29',      en: '€29' },
     period:  { nl: 'per maand', en: 'per month' },
     tagline: { nl: 'Voor grotere organisaties.', en: 'For larger organisations.' },
+    billing: { amount: '29.00', interval: '1 month' },
     capabilities: BUSINESS_CAPS,
     features: {
       nl: ['Alles uit Pro', 'SumUp pinbetalingen', 'Onbeperkt teamleden', 'Meerdere kassa’s', 'Prioriteit-support'],
@@ -55,3 +63,6 @@ export const getPlan = (id) => PLANS.find(p => p.id === id) || PLANS[0]
 
 // Does the given plan id unlock a capability key? (unknown plan → free)
 export const planHasCapability = (id, cap) => getPlan(id).capabilities.includes(cap)
+
+// Does the plan require a paid Mollie subscription? (free → false)
+export const planIsPaid = (id) => !!getPlan(id).billing

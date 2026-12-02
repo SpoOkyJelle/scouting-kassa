@@ -32,6 +32,10 @@ services:
       # Leave empty to disable (the honeypot still runs). See .env.example.
       TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
       TURNSTILE_SECRET: ${TURNSTILE_SECRET:-}
+      # Public base URL (for Mollie redirect/webhook + invite links) and Mollie
+      # subscription billing. Leave MOLLIE_API_KEY empty to disable billing.
+      APP_URL: ${APP_URL:-}
+      MOLLIE_API_KEY: ${MOLLIE_API_KEY:-}
     # Published on localhost so you can reach the app directly during local
     # testing (http://localhost:3001). In production Caddy proxies to it over the
     # internal network; this localhost binding stays private to the host.

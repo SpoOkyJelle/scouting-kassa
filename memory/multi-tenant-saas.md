@@ -109,15 +109,36 @@ dev`; needs DATABASE_URL in .env matching POSTGRES_PASSWORD.
   Betaalverzoek), WEERGAVE (taal + donker/tekstgrootte, moved to the bottom, visible to all roles).
   Verified live in-browser: header menu, plan cards, grouped settings all render correctly.
 
+**Billing live — Mollie recurring subscriptions (decided: Mollie + auto-recurring).**
+- `src/plans.js`: each plan has `billing` (`{amount:'12.00',interval:'1 month'}` for pro/business, `null`
+  for free) + helper `planIsPaid`. `src/mollie.js`: fetch wrapper (createCustomer, createFirstPayment,
+  getPayment, createSubscription, cancelSubscription; `mollieConfigured`).
+- Migration `0005_billing.js`: adds to `accounts`: `mollie_customer_id`, `mollie_subscription_id`,
+  `plan_pending`, `mollie_first_payment_id`, `billing_status` (none|pending|active|past_due|canceled),
+  `plan_renews_at`. NOT YET RUN here (no Postgres up) — run `npm run migrate` on an env with the DB.
+- Flow: `POST /api/account/subscribe` (admin) creates/reuses a Mollie customer + a `sequenceType:first`
+  payment → returns checkoutUrl; frontend redirects. On `paid` (via webhook OR return-sync) we create the
+  recurring subscription and set plan active. `POST /webhooks/mollie` (public, urlencoded, acks 200 then
+  `processMolliePayment`). `POST /api/account/billing/sync` re-checks the pending payment on return (so it
+  works even when Mollie can't reach a localhost webhook). `PUT /api/account/plan` now only does free
+  (which CANCELS the sub) + a no-Mollie-key dev fallback; paid plans while configured must use /subscribe.
+- Graceful degrade: no `MOLLIE_API_KEY` → paid plans fall back to old "just record" behaviour, so dev/tests
+  still pass (verified: vitest 7/7, vite build OK). Env: `MOLLIE_API_KEY` + `APP_URL` added to .env.example
+  and docker-compose app env. Use a `test_` key in dev, `live_` in prod.
+- Frontend: PlanSelector paid button → subscribe+redirect; shows pending/past_due banners, renews-at, and a
+  "Betaling herstellen" retry. App.jsx handles `?billing=return` → syncBilling + opens plan settings. i18n
+  keys updated (plan_subscribe/plan_renews/plan_fix_payment/plan_status_*/plan_billing_note).
+
 **Known gaps / next:**
 - `.env` password mismatch: `DATABASE_URL=...kassa:kassa...` but `POSTGRES_PASSWORD=change_me`, so
   host `npm run migrate`/`npm run dev` need the URL fixed to `kassa:change_me@localhost:5432`.
   (Worked around with inline DATABASE_URL for the migration.)
-- Plans are cosmetic for now — no feature/limit enforcement by plan yet (intentional until billing).
+- Capability gating is live (inkoop/sumup/reservations etc.); billing now charges for paid plans (above).
 - `SETTING_DEFAULTS` still holds pannenkoeken org's payment/categories; genericize later (account 1
   relies on them since its stored settings are `{}`).
 - authLimiter budget is shared across register+login+accept per IP; split if a busy till hits it.
 - Local Caddy only under the `prod` compose profile; locally the app is on 127.0.0.1:3001.
-**Next — Fase 4 remainder (needs user decisions):** billing/plans (Mollie vs Stripe; what's gated) and
-tenant routing (subdomain-per-tenant w/ wildcard DNS+cert vs keep session-based). Also configure a
-real mail provider (RESEND_API_KEY + MAIL_FROM) on the VPS.
+**Next — Fase 4 remainder:** tenant routing (subdomain-per-tenant w/ wildcard DNS+cert vs keep
+session-based). Configure a real mail provider (RESEND_API_KEY + MAIL_FROM) on the VPS. For billing:
+set MOLLIE_API_KEY + APP_URL on the VPS, run `npm run migrate`, and verify an end-to-end Mollie test
+payment (test key) creates the subscription + webhook activation.

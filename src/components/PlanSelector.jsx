@@ -1,21 +1,29 @@
 import { useState } from 'react'
 import { Sparkles, Check } from 'lucide-react'
 import { useLang } from '../LangContext'
-import { updatePlan } from '../api'
+import { updatePlan, subscribePlan } from '../api'
 import { useToast } from './Toast'
 import SettingsCard from './SettingsCard'
-import { PLANS } from '../plans'
+import { PLANS, getPlan } from '../plans'
 
 export default function PlanSelector({ account, onChange }) {
   const { t, lang } = useLang()
   const showToast   = useToast()
   const [busy, setBusy] = useState(null)   // plan id being applied
-  const currentId = account?.plan || 'free'
+  const currentId    = account?.plan || 'free'
+  const billingState = account?.billingStatus || 'none'
 
   async function choose(id) {
     if (id === currentId || busy) return
     setBusy(id)
     try {
+      if (getPlan(id).billing) {
+        // Paid plan: start a Mollie checkout and send the user there to pay.
+        const { checkoutUrl } = await subscribePlan(id)
+        if (checkoutUrl) { window.location.assign(checkoutUrl); return }
+        throw new Error(t('toast_no_access'))
+      }
+      // Free plan: applied directly (also cancels any running subscription).
       const updated = await updatePlan(id)
       onChange?.(updated)
       showToast(t('plan_changed'))
@@ -30,6 +38,17 @@ export default function PlanSelector({ account, onChange }) {
       <p style={{ fontSize: '0.78rem', color: 'var(--muted)', marginBottom: '0.9rem', lineHeight: 1.5 }}>
         {t('plan_hint')}
       </p>
+
+      {billingState === 'pending' && (
+        <div style={{ fontSize: '0.74rem', background: 'var(--s50)', border: '1px solid var(--border)', borderRadius: 10, padding: '9px 11px', marginBottom: '0.8rem', color: 'var(--s700)' }}>
+          {t('plan_status_pending')}
+        </div>
+      )}
+      {billingState === 'past_due' && (
+        <div style={{ fontSize: '0.74rem', background: '#fdecec', border: '1px solid #f3b4b4', borderRadius: 10, padding: '9px 11px', marginBottom: '0.8rem', color: '#8a2020' }}>
+          {t('plan_status_past_due')}
+        </div>
+      )}
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 150px), 1fr))', gap: 10 }}>
         {PLANS.map(p => {
@@ -62,12 +81,25 @@ export default function PlanSelector({ account, onChange }) {
               </ul>
 
               {active ? (
-                <div className="btn btn-outline btn-full" style={{ gap: 6, cursor: 'default', padding: '10px 14px', whiteSpace: 'normal', textAlign: 'center' }}>
-                  <Check size={14} /> {t('plan_current')}
-                </div>
+                <>
+                  <div className="btn btn-outline btn-full" style={{ gap: 6, cursor: 'default', padding: '10px 14px', whiteSpace: 'normal', textAlign: 'center' }}>
+                    <Check size={14} /> {t('plan_current')}
+                  </div>
+                  {p.billing && billingState === 'active' && account?.renewsAt && (
+                    <div style={{ fontSize: '0.68rem', color: 'var(--muted)', marginTop: 6, textAlign: 'center' }}>
+                      {t('plan_renews')} {new Date(account.renewsAt).toLocaleDateString(lang === 'nl' ? 'nl-NL' : 'en-GB')}
+                    </div>
+                  )}
+                  {p.billing && billingState === 'past_due' && (
+                    <button className="btn btn-primary btn-full" onClick={() => choose(p.id)} disabled={busy === p.id}
+                      style={{ marginTop: 6, padding: '8px 14px', whiteSpace: 'normal', textAlign: 'center' }}>
+                      {busy === p.id ? t('loading') : t('plan_fix_payment')}
+                    </button>
+                  )}
+                </>
               ) : (
                 <button className="btn btn-primary btn-full" onClick={() => choose(p.id)} disabled={busy === p.id} style={{ padding: '10px 14px', whiteSpace: 'normal', textAlign: 'center' }}>
-                  {busy === p.id ? t('loading') : t('plan_choose')}
+                  {busy === p.id ? t('loading') : (p.billing ? t('plan_subscribe') : t('plan_choose'))}
                 </button>
               )}
             </div>
@@ -76,7 +108,7 @@ export default function PlanSelector({ account, onChange }) {
       </div>
 
       <p style={{ fontSize: '0.72rem', color: 'var(--muted)', marginTop: 10, textAlign: 'center' }}>
-        {t('plan_no_billing')}
+        {t('plan_billing_note')}
       </p>
     </SettingsCard>
   )
