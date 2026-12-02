@@ -40,11 +40,11 @@ services:
       SUPERADMIN_EMAILS: ${SUPERADMIN_EMAILS:-}
       # Timezone for day/hour boundaries in stats & cash reconciliation.
       TZ: ${TZ:-Europe/Amsterdam}
-    # Published on localhost so you can reach the app directly during local
-    # testing (http://localhost:3001). In production Caddy proxies to it over the
-    # internal network; this localhost binding stays private to the host.
+    # Published on all interfaces so the app is reachable directly on the LAN at
+    # http://<server-ip>:3001 (no Caddy reverse proxy in front). Only do this on
+    # a trusted network: there is no HTTPS or security-header layer in this path.
     ports:
-      - "127.0.0.1:3001:3001"
+      - "3001:3001"
     depends_on:
       db:
         condition: service_healthy
