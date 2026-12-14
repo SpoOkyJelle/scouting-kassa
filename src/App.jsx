@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
-import { FileText, PlusCircle, Package, BarChart2, LogOut, WifiOff, QrCode, ShoppingCart, Heart, Monitor, Copy, Check, ExternalLink, X, CalendarClock } from 'lucide-react'
+import { FileText, PlusCircle, Package, BarChart2, LogOut, WifiOff, QrCode, ShoppingCart, Heart, Monitor, Copy, Check, ExternalLink, X, CalendarClock, ChefHat } from 'lucide-react'
 import { translations } from './i18n'
-import { logout as apiLogout, fetchSettings, fetchDisplayToken, fetchAccounts, switchAccount, fetchAccount, syncBilling } from './api'
+import { logout as apiLogout, fetchSettings, fetchDisplayToken, fetchKitchenToken, fetchAccounts, switchAccount, fetchAccount, syncBilling } from './api'
 import { getPlan } from './plans'
 import { LangContext } from './LangContext'
 import { SettingsContext } from './SettingsContext'
@@ -67,6 +67,9 @@ export default function App() {
   const [showDisplay, setShowDisplay]   = useState(false)
   const [displayCopied, setDisplayCopied] = useState(false)
   const [displayToken, setDisplayToken] = useState(null)
+  const [showKitchen, setShowKitchen]   = useState(false)
+  const [kitchenCopied, setKitchenCopied] = useState(false)
+  const [kitchenToken, setKitchenToken] = useState(null)
   const [settingsLoaded, setSettingsLoaded] = useState(false)
   const [onboardingDismissed, setOnboardingDismissed] = useState(false)
   const [accounts, setAccounts] = useState([])
@@ -114,6 +117,13 @@ export default function App() {
       fetchDisplayToken().then(d => setDisplayToken(d.token)).catch(() => {})
     }
   }, [showDisplay, displayToken])
+
+  // Fetch the kitchen-display token when its share modal opens
+  useEffect(() => {
+    if (showKitchen && !kitchenToken) {
+      fetchKitchenToken().then(d => setKitchenToken(d.token)).catch(() => {})
+    }
+  }, [showKitchen, kitchenToken])
 
   // Load the accounts this user can switch between + the current account/plan
   useEffect(() => {
@@ -240,6 +250,7 @@ export default function App() {
     setTab('receipts')
     setDetailId(null)
     setDisplayToken(null)
+    setKitchenToken(null)
     setSettingsLoaded(false)
     setOnboardingDismissed(false)
     history.replaceState({ tab: 'receipts', detailId: null }, '')
@@ -296,6 +307,44 @@ export default function App() {
               )
             })()}
 
+            {/* ── Kitchen display URL modal ───────────────────────────── */}
+            {showKitchen && (() => {
+              const url = `${window.location.origin}/kitchen${kitchenToken ? `?token=${kitchenToken}` : ''}`
+              const qrSrc = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&margin=12&data=${encodeURIComponent(url)}`
+              async function copyUrl() {
+                try { await navigator.clipboard.writeText(url) } catch {
+                  const el = document.createElement('textarea'); el.value = url
+                  document.body.appendChild(el); el.select(); document.execCommand('copy'); document.body.removeChild(el)
+                }
+                setKitchenCopied(true); setTimeout(() => setKitchenCopied(false), 2200)
+              }
+              return (
+                <div className="modal-overlay" onClick={() => setShowKitchen(false)}>
+                  <div className="modal-box payment-modal" onClick={e => e.stopPropagation()}>
+                    <div className="payment-modal-header">
+                      <span className="payment-modal-title">{t('kitchen_title')}</span>
+                      <button className="btn btn-ghost btn-sm" onClick={() => setShowKitchen(false)} style={{ padding: '4px 6px' }}><X size={15} /></button>
+                    </div>
+                    <p className="payment-modal-hint">{t('kitchen_hint')}</p>
+                    <div className="payment-qr-wrap">
+                      <img src={qrSrc} alt="Kitchen QR" width={200} height={200} className="payment-qr" />
+                    </div>
+                    <p style={{ fontSize: '0.78rem', color: 'var(--muted)', textAlign: 'center', wordBreak: 'break-all', marginBottom: '0.75rem' }}>{url}</p>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <a href={url} target="_blank" rel="noopener noreferrer"
+                        className="btn btn-primary btn-full btn-lg"
+                        style={{ textDecoration: 'none', justifyContent: 'center', gap: 6 }}>
+                        <ExternalLink size={15} /> {t('kitchen_open')}
+                      </a>
+                      <button className="btn btn-outline btn-full" onClick={copyUrl}>
+                        {kitchenCopied ? <><Check size={14} /> {t('payment_copied')}</> : <><Copy size={14} /> {t('kitchen_copy')}</>}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )
+            })()}
+
             {/* ── Login gate ────────────────────────────────────────────── */}
             {!token ? (
               <LoginScreen onLogin={handleLogin} lang={lang} setLang={setLang} />
@@ -343,6 +392,17 @@ export default function App() {
                       <Monitor size={14} />
                       <span className="tab-label">{t('display_btn')}</span>
                     </button>
+                    {role === 'admin' && planCaps.includes('kitchen') && (
+                      <button
+                        className="btn btn-sm"
+                        onClick={() => setShowKitchen(true)}
+                        title={t('kitchen_btn')}
+                        style={{ background: 'rgba(255,255,255,0.10)', color: '#fff', border: '1px solid rgba(255,255,255,0.18)', gap: 6 }}
+                      >
+                        <ChefHat size={14} />
+                        <span className="tab-label">{t('kitchen_btn')}</span>
+                      </button>
+                    )}
                     <AccountMenu
                       accounts={accounts}
                       account={account}

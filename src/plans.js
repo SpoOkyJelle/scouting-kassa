@@ -7,7 +7,7 @@
 // `includes()`. Enforced today: 'inkoop' (Pro+) and 'sumup' (Business).
 
 const PRO_CAPS      = ['inkoop', 'donaties', 'stats-export', 'email-invites', 'team-10', 'reservations']
-const BUSINESS_CAPS = [...PRO_CAPS, 'sumup', 'multi-till', 'team-unlimited']
+const BUSINESS_CAPS = [...PRO_CAPS, 'sumup', 'multi-till', 'team-unlimited', 'kitchen']
 
 // `billing` drives the real Mollie subscription for paid plans: `amount` is the
 // recurring charge (string, euros, 2 decimals — Mollie's format) and `interval`
@@ -51,8 +51,8 @@ export const PLANS = [
     billing: { amount: '29.00', interval: '1 month' },
     capabilities: BUSINESS_CAPS,
     features: {
-      nl: ['Alles uit Pro', 'SumUp pinbetalingen', 'Onbeperkt teamleden', 'Meerdere kassa’s', 'Prioriteit-support'],
-      en: ['Everything in Pro', 'SumUp card payments', 'Unlimited team members', 'Multiple tills', 'Priority support'],
+      nl: ['Alles uit Pro', 'SumUp pinbetalingen', 'Keukenscherm (bestellingen)', 'Onbeperkt teamleden', 'Meerdere kassa’s', 'Prioriteit-support'],
+      en: ['Everything in Pro', 'SumUp card payments', 'Kitchen display (orders)', 'Unlimited team members', 'Multiple tills', 'Priority support'],
     },
   },
 ]

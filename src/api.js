@@ -108,6 +108,7 @@ export async function switchAccount(accountId) {
 export const updateDisplay = (data) => req('/display', { method: 'PUT',  body: JSON.stringify(data) })
 export const clearDisplay  = ()     => req('/display', { method: 'DELETE' })
 export const fetchDisplayToken = ()  => req('/display-token')   // { token }
+export const fetchKitchenToken = ()  => req('/kitchen-token')   // { token } (Business)
 export const fetchReservationLink = () => req('/reservation-link')   // { token, fields }
 
 export async function logout() {

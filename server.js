@@ -397,6 +397,7 @@ function calcTotal(items, discount_pct, promo_discount) {
 // account's settings) passed as ?token=… — no login needed on the display device.
 const displayStates = new Map()  // accountId → state
 const sseClients     = new Map()  // accountId → Set<res>
+const kitchenClients = new Map()  // accountId → Set<res> (keukenscherm)
 
 function getState(accountId) {
   return displayStates.get(accountId) || { active: false, updatedAt: null }
@@ -420,6 +421,21 @@ async function ensureDisplayToken(accountId) {
   if (raw.displayToken) return raw.displayToken
   const token = randomUUID().replace(/-/g, '')
   await saveSettings(accountId, { ...raw, displayToken: token })
+  return token
+}
+
+// Kitchen display: its own opaque per-account token (settings.data.kitchenToken),
+// kept separate from the customer-display token so the two screens are independent.
+async function accountForKitchenToken(token) {
+  if (!token) return null
+  const rows = await db('settings').whereRaw("data->>'kitchenToken' = ?", [token]).select('account_id')
+  return rows[0]?.account_id ?? null
+}
+async function ensureKitchenToken(accountId) {
+  const raw = await getRawSettings(accountId)
+  if (raw.kitchenToken) return raw.kitchenToken
+  const token = randomUUID().replace(/-/g, '')
+  await saveSettings(accountId, { ...raw, kitchenToken: token })
   return token
 }
 
@@ -481,6 +497,51 @@ async function autoUpdateDisplay(accountId, receiptId) {
   await broadcastDisplay(accountId)
 }
 
+// ─── Keukenscherm (per account) ─────────────────────────────────────────────────
+// Live bord met binnengekomen bestellingen. De keuken ziet 'new' (wat gemaakt moet
+// worden), het inpakstation ziet 'ready' (wat klaar is). 'done' valt van het bord.
+function kitchenClientsFor(accountId) {
+  let set = kitchenClients.get(accountId)
+  if (!set) { set = new Set(); kitchenClients.set(accountId, set) }
+  return set
+}
+
+async function getKitchenPayload(accountId) {
+  const receipts = await scoped(accountId).table('receipts')
+    .whereIn('kitchen_status', ['new', 'ready'])
+    .orderBy('created_at', 'asc')
+  const ids = receipts.map(r => r.id)
+  const items = ids.length
+    ? await scoped(accountId).table('receipt_items').whereIn('receipt_id', ids).orderBy('id')
+    : []
+  const byReceipt = {}
+  for (const i of items) (byReceipt[i.receipt_id] ??= []).push(i)
+  const s = await getSettings(accountId)
+  return {
+    orders: receipts.map(r => ({
+      id: r.id,
+      name: r.name || null,
+      note: r.note || null,
+      status: r.kitchen_status,
+      paid: !!r.paid,
+      created_at: r.created_at,
+      items: (byReceipt[r.id] || []).map(i => ({
+        id: i.id, name: i.product_name, qty: i.quantity, prepared: !!i.prepared,
+      })),
+    })),
+    settings: { logoDataUrl: s.logoDataUrl || null },
+  }
+}
+
+async function broadcastKitchen(accountId) {
+  const set = kitchenClients.get(accountId)
+  if (!set || set.size === 0) return
+  const payload = `data: ${JSON.stringify(await getKitchenPayload(accountId))}\n\n`
+  for (const client of set) {
+    try { client.write(payload) } catch { set.delete(client) }
+  }
+}
+
 // ─── Middleware ────────────────────────────────────────────────────────────────
 app.use(express.json({ limit: '10mb' }))
 app.use(express.static(join(__dirname, 'dist')))
@@ -510,6 +571,67 @@ app.get('/display-data', wrap(async (req, res) => {
   const accountId = await accountForDisplayToken(req.query.token)
   if (!accountId) return res.status(404).json({ error: 'Onbekende display' })
   res.json(await getDisplayPayload(accountId))
+}))
+
+// ─── Keukenscherm endpoints (no auth; account via ?token=; gated by plan) ────────
+// Resolve the kitchen token to an account that still has the 'kitchen' capability.
+async function kitchenAccountFor(token) {
+  const accountId = await accountForKitchenToken(token)
+  if (!accountId) return null
+  if (!(await accountHasCapability(accountId, 'kitchen'))) return null
+  return accountId
+}
+
+app.get('/kitchen-events', wrap(async (req, res) => {
+  const accountId = await kitchenAccountFor(req.query.token)
+  if (!accountId) return res.status(404).end()
+
+  res.setHeader('Content-Type',  'text/event-stream')
+  res.setHeader('Cache-Control', 'no-cache')
+  res.setHeader('Connection',    'keep-alive')
+  res.setHeader('X-Accel-Buffering', 'no')
+  res.flushHeaders()
+
+  const set = kitchenClientsFor(accountId)
+  set.add(res)
+  res.write(`data: ${JSON.stringify(await getKitchenPayload(accountId))}\n\n`)
+
+  const ping = setInterval(() => {
+    try { res.write(': ping\n\n') } catch { clearInterval(ping); set.delete(res) }
+  }, 20000)
+  req.on('close', () => { clearInterval(ping); set.delete(res) })
+}))
+
+app.get('/kitchen-data', wrap(async (req, res) => {
+  const accountId = await kitchenAccountFor(req.query.token)
+  if (!accountId) return res.status(404).json({ error: 'Onbekend keukenscherm' })
+  res.json(await getKitchenPayload(accountId))
+}))
+
+// Tik één regel af (of weer aan) als klaargemaakt.
+app.post('/kitchen-item', wrap(async (req, res) => {
+  const accountId = await kitchenAccountFor(req.query.token)
+  if (!accountId) return res.status(404).json({ error: 'Onbekend keukenscherm' })
+  const itemId   = parseInt(req.body?.itemId)
+  const prepared = !!req.body?.prepared
+  if (!itemId) return res.status(400).json({ error: 'itemId vereist' })
+  await scoped(accountId).table('receipt_items').where({ id: itemId }).update({ prepared })
+  await broadcastKitchen(accountId)
+  res.json({ ok: true })
+}))
+
+// Verplaats een bestelling naar een andere fase: new | ready | done.
+app.post('/kitchen-status', wrap(async (req, res) => {
+  const accountId  = await kitchenAccountFor(req.query.token)
+  if (!accountId) return res.status(404).json({ error: 'Onbekend keukenscherm' })
+  const receiptId = parseInt(req.body?.receiptId)
+  const status    = String(req.body?.status || '')
+  if (!receiptId) return res.status(400).json({ error: 'receiptId vereist' })
+  if (!['new', 'ready', 'done'].includes(status)) return res.status(400).json({ error: 'Ongeldige status' })
+  const n = await scoped(accountId).table('receipts').where({ id: receiptId }).update({ kitchen_status: status })
+  if (!n) return res.status(404).json({ error: 'Bestelling niet gevonden' })
+  await broadcastKitchen(accountId)
+  res.json({ ok: true })
 }))
 
 // ─── Mollie webhook (public; Mollie POSTs application/x-www-form-urlencoded) ─────
@@ -785,6 +907,11 @@ function requireCapability(cap) {
 // The display token lets the account's display device subscribe without logging in.
 app.get('/api/display-token', wrap(async (req, res) => {
   res.json({ token: await ensureDisplayToken(req.accountId) })
+}))
+
+// Keukenscherm-token (alleen op plannen met de 'kitchen' capability).
+app.get('/api/kitchen-token', requireCapability('kitchen'), wrap(async (req, res) => {
+  res.json({ token: await ensureKitchenToken(req.accountId) })
 }))
 
 // The account's public reservation link token (only on plans with the capability).
@@ -1401,6 +1528,7 @@ app.post('/api/receipts', wrap(async (req, res) => {
     return r
   })
   await recomputePromo(a, rec.id)
+  await broadcastKitchen(a)
   res.json(await getReceiptWithItems(a, rec.id))
 }))
 
@@ -1427,12 +1555,14 @@ app.put('/api/receipts/:id', wrap(async (req, res) => {
   }
   await scoped(a).table('receipts').where({ id }).update(patch)
   await autoUpdateDisplay(a, id)
+  await broadcastKitchen(a)
   const updated = await scoped(a).table('receipts').where({ id }).first()
   res.json({ ...updated, payments: updated.payments || [], promo_lines: updated.promo_lines || [] })
 }))
 
 app.delete('/api/receipts/:id', wrap(async (req, res) => {
   await scoped(req.accountId).table('receipts').where({ id: parseInt(req.params.id) }).del()
+  await broadcastKitchen(req.accountId)
   res.json({ ok: true })
 }))
 
@@ -1456,6 +1586,7 @@ app.post('/api/receipts/:id/items', wrap(async (req, res) => {
   })
   const promo = await recomputePromo(a, receiptId)
   await autoUpdateDisplay(a, receiptId)
+  await broadcastKitchen(a)
   res.json({ ...item, ...promo })
 }))
 
@@ -1469,6 +1600,7 @@ app.put('/api/receipts/:id/items/:itemId', wrap(async (req, res) => {
   const item = await scoped(a).table('receipt_items').where({ id: itemId }).first()
   const promo = await recomputePromo(a, receiptId)
   await autoUpdateDisplay(a, receiptId)
+  await broadcastKitchen(a)
   res.json({ ...item, ...promo })
 }))
 
@@ -1478,6 +1610,7 @@ app.delete('/api/receipts/:id/items/:itemId', wrap(async (req, res) => {
   await scoped(a).table('receipt_items').where({ id: parseInt(req.params.itemId), receipt_id: receiptId }).del()
   const promo = await recomputePromo(a, receiptId)
   await autoUpdateDisplay(a, receiptId)
+  await broadcastKitchen(a)
   res.json({ ok: true, ...promo })
 }))
 
@@ -1898,9 +2031,11 @@ if (invokedDirectly) {
     console.log(`[kassa] ${signal} ontvangen — netjes afsluiten…`)
     const force = setTimeout(() => { console.error('[kassa] afsluiten duurde te lang, forceer exit'); process.exit(1) }, 10000)
     force.unref()
-    for (const set of sseClients.values()) {
-      for (const res of set) { try { res.end() } catch { /* already gone */ } }
-      set.clear()
+    for (const map of [sseClients, kitchenClients]) {
+      for (const set of map.values()) {
+        for (const res of set) { try { res.end() } catch { /* already gone */ } }
+        set.clear()
+      }
     }
     server.close(async () => {
       try { await db.destroy() } catch (err) { console.error('[kassa] db.destroy:', err.message) }

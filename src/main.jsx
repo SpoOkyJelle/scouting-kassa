@@ -11,6 +11,7 @@ import React from 'react'
 import ReactDOM from 'react-dom/client'
 import App from './App'
 import KlantenschermDisplay from './components/KlantenschermDisplay'
+import KitchenDisplay from './components/KitchenDisplay'
 import AcceptInvite from './components/AcceptInvite'
 import LandingPage from './components/LandingPage'
 import ReservePage from './components/ReservePage'
@@ -19,6 +20,7 @@ import './styles.css'
 
 const path = window.location.pathname
 const route = path === '/display' ? <KlantenschermDisplay />
+            : path === '/kitchen' ? <KitchenDisplay />
             : path === '/invite'  ? <AcceptInvite />
             : path === '/reserve' ? <ReservePage />
             : path === '/admin'   ? <AdminDashboard />
