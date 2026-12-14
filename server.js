@@ -1843,7 +1843,7 @@ app.get('/api/stats', wrap(async (req, res) => {
         : allReceipts
 
   let totalRevenue = 0, paidRevenue = 0, todayRevenue = 0, todayPaidRevenue = 0, totalDonations = 0, todayDonations = 0
-  const productMap = {}, hourMap = {}, dayMap = {}
+  const productMap = {}, hourAgg = {}, dayMap = {}
   const paymentBreakdown      = { contant: 0, pin: 0, qr: 0, onbekend: 0 }
   const todayPaymentBreakdown = { contant: 0, pin: 0, qr: 0, onbekend: 0 }
 
@@ -1873,8 +1873,13 @@ app.get('/api/stats', wrap(async (req, res) => {
         }
       }
       todayDonations += rDonation
-      hourMap[date.getHours()] = (hourMap[date.getHours()] || 0) + rTotal + rDonation
     }
+    // Drukte per uur van de dag, over de gekozen periode (aantal bestellingen,
+    // aantal artikelen én omzet) zodat je ziet wanneer het het drukst is.
+    const slot = (hourAgg[date.getHours()] ??= { revenue: 0, orders: 0, items: 0 })
+    slot.revenue += rTotal + rDonation
+    slot.orders  += 1
+    slot.items   += (r.items || []).reduce((s, i) => s + i.quantity, 0)
     const dayKey = r.created_at.split('T')[0]
     dayMap[dayKey] = (dayMap[dayKey] || 0) + rTotal + rDonation
     ;(r.items || []).forEach((i) => {
@@ -1896,7 +1901,12 @@ app.get('/api/stats', wrap(async (req, res) => {
 
   const revenueByHour = []
   for (let h = 0; h < 24; h++) {
-    if (hourMap[h] != null) revenueByHour.push({ hour: `${String(h).padStart(2, '0')}:00`, revenue: Math.round(hourMap[h] * 100) / 100 })
+    if (hourAgg[h]) revenueByHour.push({
+      hour: `${String(h).padStart(2, '0')}:00`,
+      revenue: Math.round(hourAgg[h].revenue * 100) / 100,
+      orders: hourAgg[h].orders,
+      items: hourAgg[h].items,
+    })
   }
   const revenueByDay = Object.entries(dayMap).sort(([x], [y]) => x.localeCompare(y)).slice(-30)
     .map(([day, revenue]) => ({ day: new Date(day).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short' }), revenue: Math.round(revenue * 100) / 100 }))
@@ -1937,7 +1947,6 @@ app.get('/api/stats', wrap(async (req, res) => {
     totalRevenue += amt; paidRevenue += amt; totalDonations += amt
     if (new Date(d.created_at).toDateString() === todayStr) {
       todayRevenue += amt; todayPaidRevenue += amt; todayDonations += amt
-      hourMap[new Date(d.created_at).getHours()] = (hourMap[new Date(d.created_at).getHours()] || 0) + amt
     }
     dayMap[d.created_at.split('T')[0]] = (dayMap[d.created_at.split('T')[0]] || 0) + amt
   })

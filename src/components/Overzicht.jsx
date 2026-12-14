@@ -63,6 +63,26 @@ function ChartTip({ active, payload, label, color = GREEN }) {
   )
 }
 
+// ── Tooltip voor drukte-per-uur (toont aantal + omzet) ──────────────────────────
+function HourTip({ active, payload, label, metric, t }) {
+  if (!active || !payload?.length) return null
+  const d = payload[0].payload
+  return (
+    <div style={{
+      background: 'var(--surface)', border: '1px solid var(--border)',
+      borderRadius: 10, padding: '8px 13px', boxShadow: 'var(--shadow)', fontSize: '0.82rem',
+    }}>
+      <p style={{ fontWeight: 700, marginBottom: 2, color: 'var(--s700)', fontSize: '0.78rem' }}>{label}</p>
+      <p style={{ color: GREEN, fontWeight: 800, fontSize: '0.92rem' }}>
+        {metric === 'revenue' ? fmt(d.revenue) : `${d.orders} ${t('stats_orders_unit')}`}
+      </p>
+      <p style={{ color: 'var(--muted)', fontSize: '0.74rem', marginTop: 1 }}>
+        {metric === 'revenue' ? `${d.orders} ${t('stats_orders_unit')}` : fmt(d.revenue)} · {d.items}× artikelen
+      </p>
+    </div>
+  )
+}
+
 // ── Kleine KPI-kaart ──────────────────────────────────────────────────────────
 function KpiCard({ Icon, label, value, sub, accent = '#8A8374', accentBg = 'var(--s100)' }) {
   return (
@@ -124,6 +144,7 @@ export default function Overzicht({ role }) {
   const [showDagRapport, setShowDagRapport] = useState(false)
   const [refreshing, setRefreshing]         = useState(false)
   const [contentKey, setContentKey]         = useState(0)
+  const [hourMetric, setHourMetric]         = useState('orders')   // 'orders' | 'revenue'
 
   async function load(p = period, d = customDate, animate = false) {
     if (p === 'date' && !d) return
@@ -657,44 +678,69 @@ export default function Overzicht({ role }) {
             )
           })()}
 
-          {/* ── Omzet per uur ────────────────────────────────────────────────── */}
-          {revenueByHour?.length > 0 && (
-            <div>
-              <SectionHead Icon={BarChart2} label={t('stats_by_hour')} color={GREEN} />
-              <div style={{
-                background: 'var(--surface)', border: '1px solid var(--border)',
-                borderRadius: 12, padding: '1rem 1rem 0.5rem',
-                boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
-              }}>
-                <ResponsiveContainer width="100%" height={175}>
-                  <BarChart data={revenueByHour} margin={{ top: 4, right: 4, bottom: 0, left: -18 }}>
-                    <XAxis
-                      dataKey="hour"
-                      tick={{ fontSize: 10, fill: 'var(--s400)' }}
-                      axisLine={false} tickLine={false}
-                    />
-                    <YAxis
-                      tick={{ fontSize: 10, fill: 'var(--s400)' }}
-                      tickFormatter={v => `€${v}`}
-                      axisLine={false} tickLine={false}
-                    />
-                    <Tooltip content={<ChartTip />} cursor={{ fill: 'var(--s50)', radius: 4 }} />
-                    <Bar dataKey="revenue" fill={GREEN} radius={[5, 5, 0, 0]} maxBarSize={44} />
-                  </BarChart>
-                </ResponsiveContainer>
-                {(() => {
-                  const peak = revenueByHour.reduce((a, b) => a.revenue > b.revenue ? a : b)
-                  const nextH = String(parseInt(peak.hour) + 1).padStart(2, '0')
-                  return (
-                    <div style={{ fontSize: '0.78rem', color: 'var(--muted)', paddingTop: '0.5rem', paddingBottom: '0.25rem', textAlign: 'center' }}>
-                      Drukste uur: <strong style={{ color: 'var(--s700)' }}>{peak.hour}–{nextH}:00</strong>
-                      {' · '}<span style={{ color: 'var(--primary)', fontWeight: 700 }}>{fmt(peak.revenue)}</span>
-                    </div>
-                  )
-                })()}
+          {/* ── Drukte per uur (aantal bestellingen of omzet) ────────────────── */}
+          {revenueByHour?.length > 0 && (() => {
+            const isRev  = hourMetric === 'revenue'
+            const peak   = revenueByHour.reduce((a, b) => ((a[hourMetric] || 0) >= (b[hourMetric] || 0) ? a : b))
+            const nextH  = String(parseInt(peak.hour) + 1).padStart(2, '0')
+            return (
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                  <SectionHead Icon={Clock} label={t('stats_by_hour')} color={GREEN} />
+                  {/* Metric-omschakelaar */}
+                  <div style={{ display: 'flex', background: 'var(--s100)', borderRadius: 7, padding: 3, gap: 2, marginBottom: '0.65rem' }}>
+                    {[['orders', t('stats_metric_orders')], ['revenue', t('stats_metric_revenue')]].map(([key, label]) => (
+                      <button
+                        key={key}
+                        onClick={() => setHourMetric(key)}
+                        style={{
+                          border: 'none', borderRadius: 5, padding: '4px 11px',
+                          fontSize: '0.74rem', fontWeight: 600, fontFamily: 'inherit', cursor: 'pointer',
+                          background: hourMetric === key ? 'var(--surface)' : 'transparent',
+                          color: hourMetric === key ? 'var(--s800)' : 'var(--muted)',
+                          boxShadow: hourMetric === key ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
+                        }}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div style={{
+                  background: 'var(--surface)', border: '1px solid var(--border)',
+                  borderRadius: 12, padding: '1rem 1rem 0.5rem',
+                  boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
+                }}>
+                  <ResponsiveContainer width="100%" height={175}>
+                    <BarChart data={revenueByHour} margin={{ top: 4, right: 4, bottom: 0, left: -18 }}>
+                      <XAxis
+                        dataKey="hour"
+                        tick={{ fontSize: 10, fill: 'var(--s400)' }}
+                        axisLine={false} tickLine={false}
+                      />
+                      <YAxis
+                        tick={{ fontSize: 10, fill: 'var(--s400)' }}
+                        tickFormatter={v => isRev ? `€${v}` : v}
+                        axisLine={false} tickLine={false} allowDecimals={false}
+                      />
+                      <Tooltip content={<HourTip metric={hourMetric} t={t} />} cursor={{ fill: 'var(--s50)', radius: 4 }} />
+                      <Bar dataKey={hourMetric} radius={[5, 5, 0, 0]} maxBarSize={44}>
+                        {revenueByHour.map((row, i) => (
+                          <Cell key={i} fill={row === peak ? '#C77A1A' : GREEN} />
+                        ))}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                  <div style={{ fontSize: '0.78rem', color: 'var(--muted)', paddingTop: '0.5rem', paddingBottom: '0.25rem', textAlign: 'center' }}>
+                    {t('stats_busiest_hour')}: <strong style={{ color: 'var(--s700)' }}>{peak.hour}–{nextH}:00</strong>
+                    {' · '}<span style={{ color: 'var(--primary)', fontWeight: 700 }}>
+                      {isRev ? fmt(peak.revenue) : `${peak.orders} ${t('stats_orders_unit')}`}
+                    </span>
+                  </div>
+                </div>
               </div>
-            </div>
-          )}
+            )
+          })()}
 
           {/* ── Populairste producten + Omzet per dag side-by-side ─────────── */}
           <div style={{
