@@ -43,6 +43,11 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Build the frontend so dist/index.html exists: the SPA-fallback test
+      # asserts the server serves that built shell (mirrors the Dockerfile).
+      - name: Build frontend
+        run: npm run build
+
       - name: Run tests
         run: npm run test:run
         env:
