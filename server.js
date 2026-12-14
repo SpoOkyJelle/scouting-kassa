@@ -1644,6 +1644,19 @@ app.put('/api/inkoop/:id', requireAdmin, requireCapability('inkoop'), wrap(async
   res.json(await scoped(a).table('inkoop').where({ id }).first())
 }))
 
+// Verreken (of maak ongedaan) een reeks inkoopbonnen in één keer — bv. alle
+// voorgeschoten bonnen van één persoon die is terugbetaald.
+app.post('/api/inkoop/settle', requireAdmin, requireCapability('inkoop'), wrap(async (req, res) => {
+  const { ids, settled } = req.body
+  if (!Array.isArray(ids) || ids.length === 0) return res.status(400).json({ error: 'ids required' })
+  const settle = !!settled
+  await scoped(req.accountId).table('inkoop').whereIn('id', ids.map(Number)).update({
+    settled: settle,
+    settled_at: settle ? new Date().toISOString() : null,
+  })
+  res.json({ ok: true, count: ids.length, settled: settle })
+}))
+
 app.delete('/api/inkoop/:id', requireAdmin, requireCapability('inkoop'), wrap(async (req, res) => {
   await scoped(req.accountId).table('inkoop').where({ id: parseInt(req.params.id) }).del()
   res.json({ ok: true })

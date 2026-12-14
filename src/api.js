@@ -174,6 +174,7 @@ export const fetchInkoop  = ()       => req('/inkoop')
 export const createInkoop = (data)   => req('/inkoop', { method: 'POST', body: JSON.stringify(data) })
 export const updateInkoop = (id, data) => req(`/inkoop/${id}`, { method: 'PUT', body: JSON.stringify(data) })
 export const deleteInkoop = (id)     => req(`/inkoop/${id}`, { method: 'DELETE' })
+export const settleInkoop = (ids, settled) => req('/inkoop/settle', { method: 'POST', body: JSON.stringify({ ids, settled }) })
 
 // ─── Losse donaties ───────────────────────────────────────────────────────
 

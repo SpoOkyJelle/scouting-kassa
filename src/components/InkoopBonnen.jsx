@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
-import { PlusCircle, Trash2, Pencil, Check, X, ShoppingCart, TrendingDown, TrendingUp, User, Trophy } from 'lucide-react'
+import { PlusCircle, Trash2, Pencil, Check, X, ShoppingCart, TrendingDown, TrendingUp, User, Trophy, Wallet, RotateCcw } from 'lucide-react'
 import { useLang } from '../LangContext'
-import { fetchInkoop, createInkoop, updateInkoop, deleteInkoop, fetchStats } from '../api'
+import { fetchInkoop, createInkoop, updateInkoop, deleteInkoop, settleInkoop, fetchStats } from '../api'
 import { useToast } from './Toast'
 import { useConfirm } from './ConfirmModal'
 
@@ -39,6 +39,7 @@ export default function InkoopBonnen() {
   const [editId, setEditId]         = useState(null)
   const [topProducts, setTopProducts] = useState([])
   const [showTrends, setShowTrends]   = useState(false)
+  const [view, setView]               = useState('bonnen')   // 'bonnen' | 'verrekenen'
 
   async function load() {
     setLoading(true)
@@ -56,7 +57,7 @@ export default function InkoopBonnen() {
 
   useEffect(() => { load() }, [])
 
-  function openNew() { setEditId(null); setForm(EMPTY_FORM); setShowForm(true) }
+  function openNew() { setView('bonnen'); setEditId(null); setForm(EMPTY_FORM); setShowForm(true) }
 
   function openEdit(bon) {
     setEditId(bon.id)
@@ -108,6 +109,49 @@ export default function InkoopBonnen() {
     showToast(t('toast_deleted'))
   }
 
+  // Groepeer openstaande (nog niet verrekende) bonnen per persoon, zodat je per
+  // persoon in één keer kunt terugbetalen en verrekenen.
+  const outstanding = (() => {
+    const map = {}
+    for (const b of bonnen) {
+      if (b.settled) continue
+      const name = (b.submitted_by || '').trim()
+      // Combineer namen ongeacht hoofdletters/spaties ("Jelle" == "jelle").
+      const key  = name.toLowerCase() || '__none__'
+      const g = (map[key] ??= { key, name, ids: [], total: 0, count: 0 })
+      // Toon de "nste" variant met een hoofdletter als die voorkomt.
+      if (name && (!g.name || (name[0] === name[0].toUpperCase() && g.name[0] !== g.name[0].toUpperCase()))) g.name = name
+      g.ids.push(b.id)
+      g.total += b.amount || 0
+      g.count += 1
+    }
+    return Object.values(map).sort((a, b) => b.total - a.total)
+  })()
+  const outstandingTotal = outstanding.reduce((s, g) => s + g.total, 0)
+
+  async function settlePerson(group) {
+    const label = group.name || t('inkoop_no_name')
+    const ok = await confirm(`${t('inkoop_settle_q')} ${label} (${fmt(group.total)})?`)
+    if (!ok) return
+    try {
+      await settleInkoop(group.ids, true)
+      const when = new Date().toISOString()
+      setBonnen(prev => prev.map(b => group.ids.includes(b.id) ? { ...b, settled: true, settled_at: when } : b))
+      showToast(t('inkoop_settled_toast'))
+    } catch {
+      showToast('Fout bij verrekenen', 'error')
+    }
+  }
+
+  async function undoSettle(bon) {
+    try {
+      await settleInkoop([bon.id], false)
+      setBonnen(prev => prev.map(b => b.id === bon.id ? { ...b, settled: false, settled_at: null } : b))
+    } catch {
+      showToast('Fout bij bijwerken', 'error')
+    }
+  }
+
   const totalKosten = bonnen.reduce((s, b) => s + (b.amount || 0), 0)
 
   return (
@@ -139,7 +183,7 @@ export default function InkoopBonnen() {
           <div style={{ display: 'flex', gap: 6 }}>
             <button
               className="btn btn-sm"
-              onClick={() => setShowTrends(v => !v)}
+              onClick={() => { setView('bonnen'); setShowTrends(v => !v) }}
               style={{ background: showTrends ? 'rgba(255,255,255,0.3)' : 'rgba(255,255,255,0.12)', color: '#fff', border: '1px solid rgba(255,255,255,0.25)', gap: 5 }}
             >
               <TrendingUp size={13} /> {t('inkoop_trends')}
@@ -155,8 +199,106 @@ export default function InkoopBonnen() {
         </div>
       </div>
 
+      {/* ── Sub-tabs: Bonnen / Verrekenen ───────────────────────────────── */}
+      <div style={{ display: 'flex', background: 'var(--s100)', borderRadius: 9, padding: 3, gap: 3 }}>
+        {[
+          { key: 'bonnen',     label: t('inkoop_tab_bonnen'),     Icon: ShoppingCart },
+          { key: 'verrekenen', label: t('inkoop_tab_verrekenen'), Icon: Wallet, badge: outstanding.length || null },
+        ].map(({ key, label, Icon, badge }) => (
+          <button
+            key={key}
+            onClick={() => setView(key)}
+            style={{
+              flex: 1, border: 'none', borderRadius: 6, padding: '8px 12px',
+              fontSize: '0.8rem', fontWeight: 600, fontFamily: 'inherit', cursor: 'pointer',
+              display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+              background: view === key ? 'var(--surface)' : 'transparent',
+              color: view === key ? 'var(--s800)' : 'var(--muted)',
+              boxShadow: view === key ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
+              transition: 'all 0.15s',
+            }}
+          >
+            <Icon size={14} strokeWidth={2.2} /> {label}
+            {badge ? (
+              <span style={{
+                background: '#2E6B4E', color: '#fff', fontSize: '0.64rem', fontWeight: 800,
+                borderRadius: 999, minWidth: 16, height: 16, padding: '0 4px',
+                display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+              }}>
+                {badge}
+              </span>
+            ) : null}
+          </button>
+        ))}
+      </div>
+
+      {/* ── Verrekenen: nog terug te betalen, per persoon ───────────────── */}
+      {view === 'verrekenen' && (
+        loading ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+            {Array.from({ length: 3 }).map((_, i) => (
+              <div key={i} className="skeleton-row" style={{ animationDelay: `${i * 60}ms` }} />
+            ))}
+          </div>
+        ) : outstanding.length === 0 ? (
+          <div style={{
+            background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12,
+            padding: '3rem 1rem', display: 'flex', flexDirection: 'column', alignItems: 'center',
+            gap: '0.5rem', color: 'var(--muted)',
+          }}>
+            <Wallet size={36} strokeWidth={1.2} style={{ color: 'var(--s300)' }} />
+            <p style={{ fontSize: '0.86rem' }}>{t('inkoop_all_settled')}</p>
+          </div>
+        ) : (
+          <div>
+            <SectionHead Icon={Wallet} label={`${t('inkoop_outstanding')} · ${fmt(outstandingTotal)}`} color="#2E6B4E" />
+            <div style={{
+              background: 'var(--surface)', border: '1px solid var(--border)',
+              borderRadius: 12, overflow: 'hidden',
+              boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
+            }}>
+              {outstanding.map((g, i) => (
+                <div
+                  key={g.key}
+                  style={{
+                    display: 'flex', alignItems: 'center', gap: 12,
+                    padding: '0.7rem 1rem',
+                    borderTop: i > 0 ? '1px solid var(--s100)' : 'none',
+                  }}
+                >
+                  <div style={{
+                    width: 32, height: 32, borderRadius: 8, background: '#EDF4EF', flexShrink: 0,
+                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  }}>
+                    <User size={15} color="#2E6B4E" strokeWidth={2.2} />
+                  </div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--s800)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {g.name || <em style={{ color: 'var(--muted)' }}>{t('inkoop_no_name')}</em>}
+                    </div>
+                    <div style={{ fontSize: '0.72rem', color: 'var(--muted)' }}>
+                      {g.count} {t('inkoop_bon_count')}
+                    </div>
+                  </div>
+                  <div style={{ fontWeight: 800, fontSize: '1rem', color: '#2E6B4E', flexShrink: 0 }}>
+                    {fmt(g.total)}
+                  </div>
+                  <button
+                    className="btn btn-primary btn-sm"
+                    onClick={() => settlePerson(g)}
+                    style={{ gap: 5, flexShrink: 0 }}
+                  >
+                    <Check size={13} /> {t('inkoop_settle')}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )
+      )}
+
       {/* ── Verkooptrends ───────────────────────────────────────────────── */}
-      {showTrends && (
+      {view === 'bonnen' && showTrends && (
         <div style={{
           background: 'var(--surface)', border: '1px solid var(--border)',
           borderRadius: 12, overflow: 'hidden',
@@ -226,7 +368,7 @@ export default function InkoopBonnen() {
       )}
 
       {/* ── Formulier ───────────────────────────────────────────────────── */}
-      {showForm && (
+      {view === 'bonnen' && showForm && (
         <div style={{
           background: 'var(--surface)', border: '1px solid var(--border)',
           borderRadius: 12, overflow: 'hidden',
@@ -308,7 +450,7 @@ export default function InkoopBonnen() {
       )}
 
       {/* ── Lijst ───────────────────────────────────────────────────────── */}
-      {loading ? (
+      {view === 'bonnen' && (loading ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
           {Array.from({ length: 4 }).map((_, i) => (
             <div key={i} className="skeleton-row" style={{ animationDelay: `${i * 60}ms` }} />
@@ -345,10 +487,10 @@ export default function InkoopBonnen() {
               >
                 <div style={{
                   width: 3, alignSelf: 'stretch',
-                  background: '#DC2626', borderRadius: 2, flexShrink: 0,
+                  background: bon.settled ? '#2E6B4E' : '#DC2626', borderRadius: 2, flexShrink: 0,
                 }} />
 
-                <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ flex: 1, minWidth: 0, opacity: bon.settled ? 0.55 : 1 }}>
                   <div style={{ fontWeight: 600, fontSize: '0.88rem', color: 'var(--s800)', marginBottom: 1 }}>
                     {bon.description}
                   </div>
@@ -367,7 +509,22 @@ export default function InkoopBonnen() {
                   </div>
                 </div>
 
-                <div style={{ fontWeight: 800, fontSize: '0.95rem', color: '#DC2626', flexShrink: 0 }}>
+                {bon.settled && (
+                  <button
+                    onClick={() => undoSettle(bon)}
+                    title={t('inkoop_undo_settle')}
+                    style={{
+                      display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0,
+                      border: '1px solid #BFE3CE', background: '#EDF4EF', color: '#2E6B4E',
+                      borderRadius: 999, padding: '3px 8px', cursor: 'pointer',
+                      fontSize: '0.68rem', fontWeight: 700, fontFamily: 'inherit',
+                    }}
+                  >
+                    <Check size={11} /> {t('inkoop_settled')} <RotateCcw size={10} style={{ opacity: 0.7 }} />
+                  </button>
+                )}
+
+                <div style={{ fontWeight: 800, fontSize: '0.95rem', color: bon.settled ? 'var(--muted)' : '#DC2626', flexShrink: 0, textDecoration: bon.settled ? 'line-through' : 'none' }}>
                   {fmt(bon.amount)}
                 </div>
 
@@ -393,7 +550,7 @@ export default function InkoopBonnen() {
             ))}
           </div>
         </div>
-      )}
+      ))}
     </div>
   )
 }
