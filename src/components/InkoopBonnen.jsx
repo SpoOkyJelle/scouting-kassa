@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { PlusCircle, Trash2, Pencil, Check, X, ShoppingCart, TrendingDown, TrendingUp, User, Trophy, Wallet, RotateCcw } from 'lucide-react'
+import { PlusCircle, Trash2, Pencil, Check, X, ShoppingCart, TrendingDown, TrendingUp, User, Trophy, Wallet, RotateCcw, Archive } from 'lucide-react'
 import { useLang } from '../LangContext'
 import { fetchInkoop, createInkoop, updateInkoop, deleteInkoop, settleInkoop, fetchStats } from '../api'
 import { useToast } from './Toast'
@@ -111,23 +111,28 @@ export default function InkoopBonnen() {
 
   // Groepeer openstaande (nog niet verrekende) bonnen per persoon, zodat je per
   // persoon in één keer kunt terugbetalen en verrekenen.
-  const outstanding = (() => {
+  // Groepeer bonnen per persoon. Namen worden gecombineerd ongeacht
+  // hoofdletters/spaties ("Jelle" == "jelle"); als weergavenaam kiezen we een
+  // variant met hoofdletter als die voorkomt.
+  function groupByPerson(list) {
     const map = {}
-    for (const b of bonnen) {
-      if (b.settled) continue
+    for (const b of list) {
       const name = (b.submitted_by || '').trim()
-      // Combineer namen ongeacht hoofdletters/spaties ("Jelle" == "jelle").
       const key  = name.toLowerCase() || '__none__'
-      const g = (map[key] ??= { key, name, ids: [], total: 0, count: 0 })
-      // Toon de "nste" variant met een hoofdletter als die voorkomt.
+      const g = (map[key] ??= { key, name, ids: [], total: 0, count: 0, lastDate: null })
       if (name && (!g.name || (name[0] === name[0].toUpperCase() && g.name[0] !== g.name[0].toUpperCase()))) g.name = name
       g.ids.push(b.id)
       g.total += b.amount || 0
       g.count += 1
+      const d = (b.settled_at || b.date || '').slice(0, 10)
+      if (d && (!g.lastDate || d > g.lastDate)) g.lastDate = d
     }
     return Object.values(map).sort((a, b) => b.total - a.total)
-  })()
+  }
+  const outstanding    = groupByPerson(bonnen.filter(b => !b.settled))
+  const settledGroups  = groupByPerson(bonnen.filter(b => b.settled))
   const outstandingTotal = outstanding.reduce((s, g) => s + g.total, 0)
+  const settledTotal     = settledGroups.reduce((s, g) => s + g.total, 0)
 
   async function settlePerson(group) {
     const label = group.name || t('inkoop_no_name')
@@ -147,6 +152,19 @@ export default function InkoopBonnen() {
     try {
       await settleInkoop([bon.id], false)
       setBonnen(prev => prev.map(b => b.id === bon.id ? { ...b, settled: false, settled_at: null } : b))
+    } catch {
+      showToast('Fout bij bijwerken', 'error')
+    }
+  }
+
+  async function unsettlePerson(group) {
+    const label = group.name || t('inkoop_no_name')
+    const ok = await confirm(`${t('inkoop_undo_settle')}: ${label} (${fmt(group.total)})?`)
+    if (!ok) return
+    try {
+      await settleInkoop(group.ids, false)
+      setBonnen(prev => prev.map(b => group.ids.includes(b.id) ? { ...b, settled: false, settled_at: null } : b))
+      showToast(t('toast_saved'))
     } catch {
       showToast('Fout bij bijwerken', 'error')
     }
@@ -232,70 +250,116 @@ export default function InkoopBonnen() {
         ))}
       </div>
 
-      {/* ── Verrekenen: nog terug te betalen, per persoon ───────────────── */}
-      {view === 'verrekenen' && (
-        loading ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-            {Array.from({ length: 3 }).map((_, i) => (
-              <div key={i} className="skeleton-row" style={{ animationDelay: `${i * 60}ms` }} />
-            ))}
-          </div>
-        ) : outstanding.length === 0 ? (
-          <div style={{
-            background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12,
-            padding: '3rem 1rem', display: 'flex', flexDirection: 'column', alignItems: 'center',
-            gap: '0.5rem', color: 'var(--muted)',
-          }}>
-            <Wallet size={36} strokeWidth={1.2} style={{ color: 'var(--s300)' }} />
-            <p style={{ fontSize: '0.86rem' }}>{t('inkoop_all_settled')}</p>
-          </div>
-        ) : (
+      {/* ── Verrekenen: openstaand + archief, per persoon ───────────────── */}
+      {view === 'verrekenen' && (loading ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+          {Array.from({ length: 3 }).map((_, i) => (
+            <div key={i} className="skeleton-row" style={{ animationDelay: `${i * 60}ms` }} />
+          ))}
+        </div>
+      ) : outstanding.length === 0 && settledGroups.length === 0 ? (
+        <div style={{
+          background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12,
+          padding: '3rem 1rem', display: 'flex', flexDirection: 'column', alignItems: 'center',
+          gap: '0.5rem', color: 'var(--muted)',
+        }}>
+          <Wallet size={36} strokeWidth={1.2} style={{ color: 'var(--s300)' }} />
+          <p style={{ fontSize: '0.86rem' }}>{t('inkoop_empty')}</p>
+        </div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          {/* Openstaand */}
           <div>
             <SectionHead Icon={Wallet} label={`${t('inkoop_outstanding')} · ${fmt(outstandingTotal)}`} color="#2E6B4E" />
-            <div style={{
-              background: 'var(--surface)', border: '1px solid var(--border)',
-              borderRadius: 12, overflow: 'hidden',
-              boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
-            }}>
-              {outstanding.map((g, i) => (
-                <div
-                  key={g.key}
-                  style={{
-                    display: 'flex', alignItems: 'center', gap: 12,
-                    padding: '0.7rem 1rem',
+            {outstanding.length === 0 ? (
+              <div style={{
+                background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12,
+                padding: '1.5rem 1rem', textAlign: 'center', color: 'var(--muted)', fontSize: '0.84rem',
+                display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 7,
+              }}>
+                <Check size={15} color="#2E6B4E" /> {t('inkoop_all_settled')}
+              </div>
+            ) : (
+              <div style={{
+                background: 'var(--surface)', border: '1px solid var(--border)',
+                borderRadius: 12, overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
+              }}>
+                {outstanding.map((g, i) => (
+                  <div key={g.key} style={{
+                    display: 'flex', alignItems: 'center', gap: 12, padding: '0.7rem 1rem',
                     borderTop: i > 0 ? '1px solid var(--s100)' : 'none',
-                  }}
-                >
-                  <div style={{
-                    width: 32, height: 32, borderRadius: 8, background: '#EDF4EF', flexShrink: 0,
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
                   }}>
-                    <User size={15} color="#2E6B4E" strokeWidth={2.2} />
-                  </div>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--s800)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                      {g.name || <em style={{ color: 'var(--muted)' }}>{t('inkoop_no_name')}</em>}
+                    <div style={{
+                      width: 32, height: 32, borderRadius: 8, background: '#EDF4EF', flexShrink: 0,
+                      display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    }}>
+                      <User size={15} color="#2E6B4E" strokeWidth={2.2} />
                     </div>
-                    <div style={{ fontSize: '0.72rem', color: 'var(--muted)' }}>
-                      {g.count} {t('inkoop_bon_count')}
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--s800)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {g.name || <em style={{ color: 'var(--muted)' }}>{t('inkoop_no_name')}</em>}
+                      </div>
+                      <div style={{ fontSize: '0.72rem', color: 'var(--muted)' }}>
+                        {g.count} {t('inkoop_bon_count')}
+                      </div>
                     </div>
+                    <div style={{ fontWeight: 800, fontSize: '1rem', color: '#2E6B4E', flexShrink: 0 }}>
+                      {fmt(g.total)}
+                    </div>
+                    <button className="btn btn-primary btn-sm" onClick={() => settlePerson(g)} style={{ gap: 5, flexShrink: 0 }}>
+                      <Check size={13} /> {t('inkoop_settle')}
+                    </button>
                   </div>
-                  <div style={{ fontWeight: 800, fontSize: '1rem', color: '#2E6B4E', flexShrink: 0 }}>
-                    {fmt(g.total)}
-                  </div>
-                  <button
-                    className="btn btn-primary btn-sm"
-                    onClick={() => settlePerson(g)}
-                    style={{ gap: 5, flexShrink: 0 }}
-                  >
-                    <Check size={13} /> {t('inkoop_settle')}
-                  </button>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
-        )
-      )}
+
+          {/* Archief: reeds verrekend */}
+          {settledGroups.length > 0 && (
+            <div>
+              <SectionHead Icon={Archive} label={`${t('inkoop_archive')} · ${fmt(settledTotal)}`} color="var(--muted)" />
+              <div style={{
+                background: 'var(--surface)', border: '1px solid var(--border)',
+                borderRadius: 12, overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
+              }}>
+                {settledGroups.map((g, i) => (
+                  <div key={g.key} style={{
+                    display: 'flex', alignItems: 'center', gap: 12, padding: '0.7rem 1rem',
+                    borderTop: i > 0 ? '1px solid var(--s100)' : 'none',
+                  }}>
+                    <div style={{
+                      width: 32, height: 32, borderRadius: 8, background: 'var(--s100)', flexShrink: 0,
+                      display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    }}>
+                      <Check size={15} color="#2E6B4E" strokeWidth={2.4} />
+                    </div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--s700)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {g.name || <em style={{ color: 'var(--muted)' }}>{t('inkoop_no_name')}</em>}
+                      </div>
+                      <div style={{ fontSize: '0.72rem', color: 'var(--muted)' }}>
+                        {g.count} {t('inkoop_bon_count')}{g.lastDate ? ` · ${t('inkoop_settled')} ${g.lastDate}` : ''}
+                      </div>
+                    </div>
+                    <div style={{ fontWeight: 700, fontSize: '0.95rem', color: 'var(--muted)', flexShrink: 0 }}>
+                      {fmt(g.total)}
+                    </div>
+                    <button
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => unsettlePerson(g)}
+                      title={t('inkoop_undo_settle')}
+                      style={{ gap: 5, flexShrink: 0, color: 'var(--muted)' }}
+                    >
+                      <RotateCcw size={13} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      ))}
 
       {/* ── Verkooptrends ───────────────────────────────────────────────── */}
       {view === 'bonnen' && showTrends && (
