@@ -190,7 +190,7 @@ export default function Overzicht({ role }) {
   const {
     totalRevenue = 0, paidRevenue = 0, unpaidRevenue = 0, todayRevenue = 0,
     receiptCount = 0, paidCount = 0, unpaidCount = 0, avgReceiptValue = 0,
-    topProducts = [], categoryStats = [], revenueByHour = [], revenueByDay = [], multiDay = false,
+    topProducts = [], categoryStats = [], revenueByHour = [], revenueByDay = [], revenueByWeekday = [], multiDay = false,
     totalCosts = 0, profit = 0, totalDonations = 0,
     paymentBreakdown = {}, todayPaymentBreakdown = {},
     estimatedCosts = 0, estimatedProfit = 0,
@@ -733,6 +733,69 @@ export default function Overzicht({ role }) {
                   </ResponsiveContainer>
                   <div style={{ fontSize: '0.78rem', color: 'var(--muted)', paddingTop: '0.5rem', paddingBottom: '0.25rem', textAlign: 'center' }}>
                     {t('stats_busiest_hour')}: <strong style={{ color: 'var(--s700)' }}>{peak.hour}–{nextH}:00</strong>
+                    {' · '}<span style={{ color: 'var(--primary)', fontWeight: 700 }}>
+                      {isRev ? fmt(peak.revenue) : `${peak.orders} ${t('stats_orders_unit')}`}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )
+          })()}
+
+          {/* ── Drukte per weekdag (welke marktdag is het drukst) ───────────── */}
+          {revenueByWeekday?.length > 1 && (() => {
+            const isRev = hourMetric === 'revenue'
+            const peak  = revenueByWeekday.reduce((a, b) => ((a[hourMetric] || 0) >= (b[hourMetric] || 0) ? a : b))
+            const WD_FULL = { ma: 'maandag', di: 'dinsdag', wo: 'woensdag', do: 'donderdag', vr: 'vrijdag', za: 'zaterdag', zo: 'zondag' }
+            return (
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                  <SectionHead Icon={CalendarDays} label={t('stats_by_weekday')} color={PURPLE} />
+                  <div style={{ display: 'flex', background: 'var(--s100)', borderRadius: 7, padding: 3, gap: 2, marginBottom: '0.65rem' }}>
+                    {[['orders', t('stats_metric_orders')], ['revenue', t('stats_metric_revenue')]].map(([key, label]) => (
+                      <button
+                        key={key}
+                        onClick={() => setHourMetric(key)}
+                        style={{
+                          border: 'none', borderRadius: 5, padding: '4px 11px',
+                          fontSize: '0.74rem', fontWeight: 600, fontFamily: 'inherit', cursor: 'pointer',
+                          background: hourMetric === key ? 'var(--surface)' : 'transparent',
+                          color: hourMetric === key ? 'var(--s800)' : 'var(--muted)',
+                          boxShadow: hourMetric === key ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
+                        }}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div style={{
+                  background: 'var(--surface)', border: '1px solid var(--border)',
+                  borderRadius: 12, padding: '1rem 1rem 0.5rem',
+                  boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
+                }}>
+                  <ResponsiveContainer width="100%" height={175}>
+                    <BarChart data={revenueByWeekday} margin={{ top: 4, right: 4, bottom: 0, left: -18 }}>
+                      <XAxis
+                        dataKey="day"
+                        tick={{ fontSize: 11, fill: 'var(--s400)' }}
+                        axisLine={false} tickLine={false}
+                      />
+                      <YAxis
+                        tick={{ fontSize: 10, fill: 'var(--s400)' }}
+                        tickFormatter={v => isRev ? `€${v}` : v}
+                        axisLine={false} tickLine={false} allowDecimals={false}
+                      />
+                      <Tooltip content={<HourTip metric={hourMetric} t={t} />} cursor={{ fill: 'var(--s50)', radius: 4 }} />
+                      <Bar dataKey={hourMetric} radius={[5, 5, 0, 0]} maxBarSize={48}>
+                        {revenueByWeekday.map((row, i) => (
+                          <Cell key={i} fill={row === peak ? '#C77A1A' : PURPLE} />
+                        ))}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                  <div style={{ fontSize: '0.78rem', color: 'var(--muted)', paddingTop: '0.5rem', paddingBottom: '0.25rem', textAlign: 'center' }}>
+                    {t('stats_busiest_day')}: <strong style={{ color: 'var(--s700)' }}>{WD_FULL[peak.day] || peak.day}</strong>
                     {' · '}<span style={{ color: 'var(--primary)', fontWeight: 700 }}>
                       {isRev ? fmt(peak.revenue) : `${peak.orders} ${t('stats_orders_unit')}`}
                     </span>

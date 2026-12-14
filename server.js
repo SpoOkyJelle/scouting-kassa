@@ -1856,7 +1856,7 @@ app.get('/api/stats', wrap(async (req, res) => {
         : allReceipts
 
   let totalRevenue = 0, paidRevenue = 0, todayRevenue = 0, todayPaidRevenue = 0, totalDonations = 0, todayDonations = 0
-  const productMap = {}, hourAgg = {}, dayMap = {}
+  const productMap = {}, hourAgg = {}, dayMap = {}, weekdayAgg = {}
   const paymentBreakdown      = { contant: 0, pin: 0, qr: 0, onbekend: 0 }
   const todayPaymentBreakdown = { contant: 0, pin: 0, qr: 0, onbekend: 0 }
 
@@ -1889,10 +1889,17 @@ app.get('/api/stats', wrap(async (req, res) => {
     }
     // Drukte per uur van de dag, over de gekozen periode (aantal bestellingen,
     // aantal artikelen én omzet) zodat je ziet wanneer het het drukst is.
+    const rItems = (r.items || []).reduce((s, i) => s + i.quantity, 0)
     const slot = (hourAgg[date.getHours()] ??= { revenue: 0, orders: 0, items: 0 })
     slot.revenue += rTotal + rDonation
     slot.orders  += 1
-    slot.items   += (r.items || []).reduce((s, i) => s + i.quantity, 0)
+    slot.items   += rItems
+    // Drukte per weekdag (ma–zo) over de gekozen periode, zodat je ziet welke
+    // marktdag het drukst is.
+    const wslot = (weekdayAgg[date.getDay()] ??= { revenue: 0, orders: 0, items: 0 })
+    wslot.revenue += rTotal + rDonation
+    wslot.orders  += 1
+    wslot.items   += rItems
     const dayKey = r.created_at.split('T')[0]
     dayMap[dayKey] = (dayMap[dayKey] || 0) + rTotal + rDonation
     ;(r.items || []).forEach((i) => {
@@ -1923,6 +1930,14 @@ app.get('/api/stats', wrap(async (req, res) => {
   }
   const revenueByDay = Object.entries(dayMap).sort(([x], [y]) => x.localeCompare(y)).slice(-30)
     .map(([day, revenue]) => ({ day: new Date(day).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short' }), revenue: Math.round(revenue * 100) / 100 }))
+  // Drukte per weekdag, maandag eerst (getDay(): 0 = zondag … 6 = zaterdag)
+  const WD_NL = ['zo', 'ma', 'di', 'wo', 'do', 'vr', 'za']
+  const revenueByWeekday = [1, 2, 3, 4, 5, 6, 0].filter((d) => weekdayAgg[d]).map((d) => ({
+    day: WD_NL[d],
+    revenue: Math.round(weekdayAgg[d].revenue * 100) / 100,
+    orders: weekdayAgg[d].orders,
+    items: weekdayAgg[d].items,
+  }))
   const topProducts = Object.values(productMap).sort((x, y) => y.revenue - x.revenue).map((p) => ({ ...p, revenue: Math.round(p.revenue * 100) / 100 }))
 
   // Estimated costs from product cost prices × sold quantities
@@ -1994,6 +2009,7 @@ app.get('/api/stats', wrap(async (req, res) => {
     categoryStats,
     revenueByHour,
     revenueByDay: (filterToday || filterYesterday || filterDate) ? [] : revenueByDay,
+    revenueByWeekday: (filterToday || filterYesterday || filterDate) ? [] : revenueByWeekday,
     multiDay: !filterToday && !filterYesterday && !filterDate && Object.keys(dayMap).length > 1,
     totalCosts:      Math.round(totalCosts      * 100) / 100,
     profit:          Math.round((paidRevenue - totalCosts) * 100) / 100,
